@@ -8,10 +8,8 @@ import java.nio.charset.Charset;
 import java.util.List;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.PipeEvent;
-import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.ReceiveBuffer;
 import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
@@ -70,12 +68,6 @@ public class TerminalEmulatorModel implements TerminalEmulator {
 	public void addConsoleSizeListener(Consumer<int[]> listener) {
 		// TODO Auto-generated method stub
 		
-	}
-
-	@Override
-	public FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out) {
-		// TODO Auto-generated method stub
-		return null;
 	}
 
 	@Override

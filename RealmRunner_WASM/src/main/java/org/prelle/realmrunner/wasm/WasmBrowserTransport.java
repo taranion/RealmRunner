@@ -1,73 +1,69 @@
 package org.prelle.realmrunner.wasm;
 
-import java.net.URI;
+import java.util.List;
 import java.util.function.Consumer;
 
-import org.prelle.realmrunner.transport.MUDTransport;
-import org.prelle.realmrunner.transport.MUDTransportListener;
+import org.prelle.mudevents.BinaryDataEvent;
+import org.prelle.mudevents.PipeEvent;
+import org.prelle.realmrunner.network.MUDConnection;
 
 /**
- * WebAssembly browser transport implementation of MUDTransport.
- * Bridges incoming binary frames from JS WebSocket to pipeline decoders,
- * and passes outgoing binary frames to JS binary send listener.
+ * WebAssembly browser transport implementation of MUDConnection.
+ * Bridges incoming binary frames from JS WebSocket to the pipeline,
+ * and passes outgoing binary frames to the JS binary send listener.
  */
-public class WasmBrowserTransport implements MUDTransport {
+public class WasmBrowserTransport extends MUDConnection {
 
-	private MUDTransportListener listener;
 	private Consumer<byte[]> binaryOut;
+	private boolean connected = false;
 
-	public MUDTransportListener getListener() {
-		return listener;
-	}
-
-	@Override
-	public void setListener(MUDTransportListener listener) {
-		this.listener = listener;
+	public WasmBrowserTransport() {
+		this.supportsTelnet = true;
 	}
 
 	public void setBinaryOut(Consumer<byte[]> binaryOut) {
 		this.binaryOut = binaryOut;
 	}
 
-	private boolean connected = false;
+	@Override
+	public String getName() {
+		return "WasmBrowserTransport";
+	}
 
 	@Override
-	public void connect(URI uri) throws Exception {
-		this.connected = true;
-		if (listener != null) {
-			listener.onConnected("telnet");
+	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+		return List.of(event);
+	}
+
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
+		if (event instanceof BinaryDataEvent binary) {
+			byte[] data = binary.getData();
+			if (binaryOut != null && data != null && data.length > 0) {
+				binaryOut.accept(data);
+			}
+			return List.of();
 		}
+		return List.of(event);
+	}
+
+	public void feedBinaryData(byte[] data) {
+		if (pipeline != null && data != null) {
+			pipeline.fireReceive(new BinaryDataEvent(data));
+		}
+	}
+
+	@Override
+	public void start() {
+		this.connected = true;
 	}
 
 	@Override
 	public void close() {
 		this.connected = false;
-		if (listener != null) {
-			listener.onDisconnected();
-		}
 	}
 
-	@Override
 	public boolean isConnected() {
 		return connected;
-	}
-
-	@Override
-	public void sendBinary(byte[] data) {
-		if (binaryOut != null && data != null && data.length > 0) {
-			binaryOut.accept(data);
-		}
-	}
-
-	@Override
-	public void sendText(String text) {
-		if (text != null) {
-			sendBinary(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-		}
-	}
-
-	@Override
-	public String getNegotiatedSubprotocol() {
-		return "telnet";
 	}
 }

@@ -1,0 +1,340 @@
+package org.prelle.realmrunner.gmcp;
+
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+
+import org.prelle.mud4j.gmcp.GMCPCommand;
+import org.prelle.mud4j.gmcp.GMCPCommandEvent;
+import org.prelle.mud4j.gmcp.GMCPHandler;
+import org.prelle.mud4j.gmcp.GMCPManager;
+import org.prelle.mud4j.gmcp.GMCPPackage;
+import org.prelle.mud4j.gmcp.Char.CharPackage;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsPackage;
+import org.prelle.mud4j.gmcp.CharLogin.CharLoginPackage;
+import org.prelle.mud4j.gmcp.CharSkills.CharSkillsPackage;
+import org.prelle.mud4j.gmcp.Client.ClientPackage;
+import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPackage;
+import org.prelle.mud4j.gmcp.Comm.CommPackage;
+import org.prelle.mud4j.gmcp.Core.CorePackage;
+import org.prelle.mud4j.gmcp.Room.RoomPackage;
+import org.prelle.mud4j.gmcp.beip.BeipTilemapPackage;
+import org.prelle.mud4j.gmcp.mudstandards.combat.MudStdCombatOrderPackage;
+import org.prelle.mud4j.gmcp.mudstandards.combat.MudStdCombatPartyPackage;
+import org.prelle.mud4j.gmcp.mudstandards.dialog.MUDStdDialogPackage;
+import org.prelle.mud4j.gmcp.mudstandards.frame.MudStdFramePackage;
+import org.prelle.mud4j.gmcp.mudstandards.resources.MudStdResourcesPackage;
+import org.prelle.mud4j.gmcp.mudstandards.resources.ResourceDef;
+import org.prelle.mud4j.gmcp.mudstandards.resources.ResourcesDefinition;
+import org.prelle.mud4j.gmcp.mudstandards.resources.ResourcesRequest;
+import org.prelle.mud4j.gmcp.mudstandards.resources.ResourcesUpdate;
+import org.prelle.mud4j.gmcp.mudstandards.resources.UpdatedResource;
+import org.prelle.mud4j.gmcp.mudstandards.room.MudStdRoomPackage;
+import org.prelle.mud4j.gmcp.terminal.TerminalPackage;
+import org.prelle.mud4j.gmcp.tilemap.TilemapPackage;
+import org.prelle.mud4j.gmcp.webview.WebviewPackage;
+import org.prelle.mudevents.MUDEventPipeline;
+import org.prelle.mudevents.MUDEventProcessor;
+import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.Resource;
+import org.prelle.mudevents.ResourceDefinition;
+import org.prelle.mudevents.ResourceDefinitionEvent;
+import org.prelle.mudevents.ResourceUpdateEvent;
+import org.prelle.mudevents.telnet.MUDEventsTelnetEventFactory;
+import org.prelle.mudevents.telnet.TelnetCommandEvent;
+import org.prelle.telnet.event.TelnetSubnegotiationEvent;
+
+/**
+ * Event processor and bidirectional mapper for GMCP commands in a {@link MUDEventPipeline}.
+ * <p>
+ * Responsibilities:
+ * <ul>
+ *   <li>Inbound (remote -&gt; client): Converts incoming GMCP commands into typed domain events
+ *       (e.g. {@link ResourceDefinitionEvent}, {@link ResourceUpdateEvent}) and dispatches to registered GMCP listeners.</li>
+ *   <li>Outbound (client -&gt; remote): Converts outgoing domain events into GMCP commands and encodes them as Telnet subnegotiations.</li>
+ * </ul>
+ */
+public class GMCPClient implements MUDEventProcessor {
+
+	private final static Logger logger = System.getLogger("mud.client.gmcp");
+
+	private static boolean defaultPackagesRegistered = false;
+
+	private MUDEventPipeline pipeline;
+	private final Map<Class<? extends GMCPCommand>, List<Consumer<? extends GMCPCommand>>> typedListeners = new ConcurrentHashMap<>();
+	private final List<Consumer<GMCPCommand>> globalListeners = new CopyOnWriteArrayList<>();
+	private final Map<String, ResourceDefinition> knownDefinitions = new ConcurrentHashMap<>();
+
+	//-------------------------------------------------------------------
+	static {
+		registerDefaultPackages();
+	}
+
+	//-------------------------------------------------------------------
+	public GMCPClient() {
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Registers all standard and mudstd GMCP packages in the global {@link GMCPManager}.
+	 */
+	public static synchronized void registerDefaultPackages() {
+		if (defaultPackagesRegistered) {
+			return;
+		}
+		defaultPackagesRegistered = true;
+		
+		registerPackage(new CorePackage());
+		registerPackage(new ClientPackage());
+		registerPackage(new ClientMediaPackage());
+		registerPackage(new CharPackage());
+		registerPackage(new CharItemsPackage());
+		registerPackage(new CharLoginPackage());
+		registerPackage(new CharSkillsPackage());
+		registerPackage(new RoomPackage());
+		registerPackage(new CommPackage());
+		registerPackage(new MudStdFramePackage());
+		registerPackage(new MudStdRoomPackage());
+		registerPackage(new MUDStdDialogPackage());
+		registerPackage(new MudStdCombatPartyPackage());
+		registerPackage(new MudStdCombatOrderPackage());
+		registerPackage(new MudStdResourcesPackage());
+		registerPackage(new TilemapPackage());
+		registerPackage(new BeipTilemapPackage());
+		registerPackage(new TerminalPackage());
+		registerPackage(new WebviewPackage());
+	}
+
+	//-------------------------------------------------------------------
+	public static void registerPackage(GMCPPackage pkg) {
+		GMCPManager.registerPackage(pkg);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Register a typed listener for a specific GMCP command class or interface.
+	 */
+	public <T extends GMCPCommand> void registerListener(Class<T> type, Consumer<T> listener) {
+		typedListeners.computeIfAbsent(type, k -> new CopyOnWriteArrayList<>()).add(listener);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Unregister a previously registered typed listener.
+	 */
+	public <T extends GMCPCommand> void unregisterListener(Class<T> type, Consumer<T> listener) {
+		List<Consumer<? extends GMCPCommand>> list = typedListeners.get(type);
+		if (list != null) {
+			list.remove(listener);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Register a global listener invoked for every received GMCP command.
+	 */
+	public void registerGlobalListener(Consumer<GMCPCommand> listener) {
+		globalListeners.add(listener);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Unregister a global listener.
+	 */
+	public void unregisterGlobalListener(Consumer<GMCPCommand> listener) {
+		globalListeners.remove(listener);
+	}
+
+	//-------------------------------------------------------------------
+	public Map<String, ResourceDefinition> getKnownDefinitions() {
+		return Collections.unmodifiableMap(knownDefinitions);
+	}
+
+	//-------------------------------------------------------------------
+	public ResourceDefinition getDefinition(String id) {
+		return knownDefinitions.get(id);
+	}
+
+	//-------------------------------------------------------------------
+	@SuppressWarnings("unchecked")
+	public void dispatch(GMCPCommand command) {
+		if (command == null) return;
+
+		for (Consumer<GMCPCommand> global : globalListeners) {
+			try {
+				global.accept(command);
+			} catch (Exception e) {
+				logger.log(Level.ERROR, "Error in global GMCP listener", e);
+			}
+		}
+
+		for (Map.Entry<Class<? extends GMCPCommand>, List<Consumer<? extends GMCPCommand>>> entry : typedListeners.entrySet()) {
+			if (entry.getKey().isAssignableFrom(command.getClass())) {
+				for (Consumer<? extends GMCPCommand> listener : entry.getValue()) {
+					try {
+						((Consumer<GMCPCommand>) listener).accept(command);
+					} catch (Exception e) {
+						logger.log(Level.ERROR, "Error in typed GMCP listener for " + entry.getKey().getName(), e);
+					}
+				}
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Request resource definitions from the server.
+	 */
+	public void requestResources() {
+		send(new ResourcesRequest());
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Send a GMCP command to the remote MUD server via the attached pipeline.
+	 */
+	public void send(GMCPCommand command) {
+		if (pipeline != null) {
+			byte[] bytes = command.toNetwork().getBytes(StandardCharsets.UTF_8);
+			TelnetSubnegotiationEvent subEv = MUDEventsTelnetEventFactory.INSTANCE.createTelnetSubnegotiationEvent(GMCPHandler.CODE, bytes);
+			pipeline.sendToRemote(this, new TelnetCommandEvent(subEv));
+		} else {
+			logger.log(Level.WARNING, "Cannot send GMCP command, no pipeline attached: {0}", command);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public String getName() {
+		return "GMCP";
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public void setPipeline(MUDEventPipeline pipeline) {
+		this.pipeline = pipeline;
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+		GMCPCommand cmd = null;
+		if (event instanceof GMCPCommandEvent gce) {
+			cmd = gce.getCommand();
+		} else if (event instanceof GMCPCommand c) {
+			cmd = c;
+		}
+
+		if (cmd != null) {
+			logger.log(Level.DEBUG, "GMCPClient inbound GMCP command: {0}", cmd);
+			dispatch(cmd);
+
+			// Convert GMCP commands to domain/Fach-Events
+			return switch (cmd) {
+			case ResourcesDefinition resDefs -> List.of(processInboundResourcesDefinition(resDefs), event);
+			case ResourcesUpdate resUpd -> List.of(processInboundResourcesUpdate(resUpd), event);
+			default -> List.of(event);
+			};
+		}
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	private PipeEvent processInboundResourcesDefinition(ResourcesDefinition resDefs) {
+		List<ResourceDefinition> defList = new ArrayList<>();
+		for (ResourceDef rd : resDefs) {
+			ResourceDefinition def = new ResourceDefinition(rd.getId(), rd.getLabel(), rd.getAbbrev(), rd.getColor());
+			knownDefinitions.put(def.getId(), def);
+			defList.add(def);
+		}
+		String[] keysToShow = resDefs.stream().map(ResourceDef::getId).toArray(String[]::new);
+		return new ResourceDefinitionEvent(defList, keysToShow);
+	}
+
+	//-------------------------------------------------------------------
+	private PipeEvent processInboundResourcesUpdate(ResourcesUpdate resUpd) {
+		Map<String, Resource> resourcesMap = new LinkedHashMap<>();
+		for (UpdatedResource ur : resUpd) {
+			Resource rsrc = new Resource(ur.getId(), ur.getMax(), ur.getCurrent(), ur.getBlocked(), ur.getExhausted());
+			ResourceDefinition def = knownDefinitions.get(ur.getId());
+			if (def != null) {
+				rsrc.setDefinition(def);
+			}
+			resourcesMap.put(ur.getId(), rsrc);
+		}
+		return new ResourceUpdateEvent(resourcesMap);
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
+		return switch (event) {
+		case ResourceDefinitionEvent resDefEv -> processOutboundResourceDefinition(resDefEv);
+		case ResourceUpdateEvent resUpdEv -> processOutboundResourceUpdate(resUpdEv);
+		case GMCPCommand cmd -> processOutboundGMCPCommand(cmd);
+		default -> List.of(event);
+		};
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> processOutboundResourceDefinition(ResourceDefinitionEvent resDefEv) {
+		logger.log(Level.DEBUG, "GMCPClient outbound ResourceDefinitionEvent");
+		List<ResourceDef> defsList = new ArrayList<>();
+		List<String> toShow = resDefEv.keysToShow() != null ? List.of(resDefEv.keysToShow()) : null;
+		if (resDefEv.data() != null) {
+			for (ResourceDefinition def : resDefEv.data()) {
+				if (toShow == null || toShow.contains(def.getId())) {
+					ResourceDef rd = new ResourceDef();
+					rd.setId(def.getId());
+					rd.setLabel(def.getName());
+					rd.setAbbrev(def.getShortName());
+					rd.setColor(def.getRgb());
+					defsList.add(rd);
+				}
+			}
+		}
+		ResourcesDefinition cmd = new ResourcesDefinition();
+		cmd.addAll(defsList);
+		return processOutboundGMCPCommand(cmd);
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> processOutboundResourceUpdate(ResourceUpdateEvent resUpdEv) {
+		logger.log(Level.DEBUG, "GMCPClient outbound ResourceUpdateEvent");
+		List<UpdatedResource> updates = new ArrayList<>();
+		if (resUpdEv.resources() != null) {
+			for (Resource rsrc : resUpdEv.resources().values()) {
+				if (rsrc != null) {
+					UpdatedResource ur = new UpdatedResource(
+						rsrc.getDefinitionKey(),
+						rsrc.getMax(),
+						rsrc.getCurrent(),
+						rsrc.getBlocked(),
+						rsrc.getExhausted()
+					);
+					updates.add(ur);
+				}
+			}
+		}
+		ResourcesUpdate cmd = new ResourcesUpdate();
+		cmd.addAll(updates);
+		return processOutboundGMCPCommand(cmd);
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> processOutboundGMCPCommand(GMCPCommand cmd) {
+		logger.log(Level.DEBUG, "GMCPClient outbound GMCPCommand: {0}", cmd.getName());
+		byte[] bytes = cmd.toNetwork().getBytes(StandardCharsets.UTF_8);
+		TelnetSubnegotiationEvent subEv = MUDEventsTelnetEventFactory.INSTANCE.createTelnetSubnegotiationEvent(GMCPHandler.CODE, bytes);
+		return List.of(new TelnetCommandEvent(subEv));
+	}
+
+}

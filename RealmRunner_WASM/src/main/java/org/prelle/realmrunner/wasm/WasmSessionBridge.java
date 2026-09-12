@@ -1,11 +1,19 @@
 package org.prelle.realmrunner.wasm;
 
+import java.util.List;
 import java.util.function.Consumer;
 
 import org.graalvm.webimage.api.JS;
 import org.graalvm.webimage.api.JSValue;
+import org.prelle.mudevents.BinaryDataEvent;
 import org.prelle.mudevents.MUDEventPipeline;
-import org.prelle.realmrunner.network.MUDSession;
+import org.prelle.mudevents.MUDEventProcessor;
+import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.StartEvent;
+import org.prelle.mudevents.ansi.ANSIEvent;
+import org.prelle.mudevents.ansi.ANSILayer;
+import org.prelle.mudevents.game.UserTypedEvent;
+import org.prelle.mudevents.telnet.MUDClientTelnet;
 
 /**
  * WebAssembly Session Bridge connecting Java MUDClient-Base event bus and Telnet pipeline
@@ -13,7 +21,7 @@ import org.prelle.realmrunner.network.MUDSession;
  */
 public class WasmSessionBridge {
 
-	private static MUDSession session;
+	private static MUDEventPipeline pipeline;
 	private static WasmBrowserTransport transport;
 
 	//-------------------------------------------------------------------
@@ -130,34 +138,33 @@ public class WasmSessionBridge {
 			}
 		});
 
-		session = new MUDSession();
 		transport = new WasmBrowserTransport();
+		pipeline = new MUDEventPipeline("WASM-Session");
 
-		MUDEventPipeline eventBus = session.getEventBus();
+		MUDClientTelnet telnet = new MUDClientTelnet();
+		ANSILayer ansi = new ANSILayer();
 
-		eventBus.subscribe(StreamLineEvent.class, event -> {
-			System.out.println("[WasmSessionBridge] StreamLineEvent: " + event.getPlainText());
-			dispatchLineToJS(event.getPlainText());
-		});
-
-		eventBus.subscribe(GMCPEvent.class, event -> {
-			if (event.getCommand() != null) {
-				System.out.println("[WasmSessionBridge] GMCP: " + event.getCommand().getName());
-				dispatchGMCPToJS(
-					event.getCommand().getName(),
-					String.valueOf(event.getCommand().getPayload())
-				);
+		MUDEventProcessor jsOutputProcessor = new MUDEventProcessor() {
+			@Override
+			public String getName() {
+				return "JSOutput";
 			}
-		});
 
-		eventBus.subscribe(SoundEvent.class, event -> {
-			System.out.println("[WasmSessionBridge] Sound: " + event.getFilename());
-			dispatchSoundToJS(
-				event.getSoundType().name(),
-				event.getFilename(),
-				event.getFullUrl()
-			);
-		});
+			@Override
+			public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+				if (event instanceof ANSIEvent ansiEv) {
+					dispatchLineToJS(ansiEv.getFragment().toString());
+				} else if (event instanceof BinaryDataEvent bin) {
+					dispatchLineToJS(new String(bin.getData(), java.nio.charset.StandardCharsets.UTF_8));
+				}
+				return List.of(event);
+			}
+
+			@Override
+			public List<PipeEvent> onSendToRemote(PipeEvent event) {
+				return List.of(event);
+			}
+		};
 
 		transport.setBinaryOut(data -> {
 			if (data != null && data.length > 0) {
@@ -166,20 +173,24 @@ public class WasmSessionBridge {
 					sb.append(Character.forDigit((b >> 4) & 0xF, 16));
 					sb.append(Character.forDigit(b & 0xF, 16));
 				}
-				System.out.println("[WasmSessionBridge] Sending " + data.length + " bytes to JS WebSocket");
 				dispatchSendHexToJS(sb.toString());
 			}
 		});
 
-		TelnetOptionManager optionMgr = new TelnetOptionManager();
-		SessionPipelineFactory.buildPipeline(session, transport, optionMgr);
-		System.out.println("[WasmSessionBridge] Pipeline built. Transport listener = " + transport.getListener());
+		pipeline
+			.then(transport)
+			.then(telnet)
+			.then(ansi)
+			.then(jsOutputProcessor);
+
+		pipeline.fireReceive(new StartEvent());
+		System.out.println("[WasmSessionBridge] Pipeline initialized.");
 	}
 
 	//-------------------------------------------------------------------
 	public static void feedHex(String hex) {
 		try {
-			if (hex != null && transport != null && transport.getListener() != null) {
+			if (hex != null && transport != null) {
 				int len = hex.length() / 2;
 				byte[] b = new byte[len];
 				for (int i = 0; i < len; i++) {
@@ -187,7 +198,7 @@ public class WasmSessionBridge {
 					int low = Character.digit(hex.charAt(i * 2 + 1), 16);
 					b[i] = (byte) ((high << 4) | low);
 				}
-				transport.getListener().onBinaryFrame(b);
+				transport.feedBinaryData(b);
 			}
 		} catch (Throwable t) {
 			System.out.println("[WasmSessionBridge] Exception in feedHex: " + t);
@@ -197,8 +208,8 @@ public class WasmSessionBridge {
 
 	public static void sendText(String text) {
 		System.out.println("[WasmSessionBridge] sendText called: " + text);
-		if (transport != null && text != null) {
-			transport.sendText(text);
+		if (pipeline != null && text != null) {
+			pipeline.fireSend(new UserTypedEvent(text));
 		}
 	}
 }

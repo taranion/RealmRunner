@@ -49,13 +49,9 @@
         </dependency>
         <dependency>
             <groupId>org.prelle</groupId>
-            <artifactId>gmcp4j</artifactId>            
+            <artifactId>libmxp</artifactId>
+            <version>0.1.0-SNAPSHOT</version>                
         </dependency>
-            <dependency>
-                <groupId>org.prelle</groupId>
-                <artifactId>libmxp</artifactId>
-                <version>0.1.0-SNAPSHOT</version>                
-            </dependency>
         <dependency>
             <groupId>jakarta.websocket</groupId>
             <artifactId>jakarta.websocket-client-api</artifactId>
@@ -65,16 +61,6 @@
             <groupId>org.glassfish.tyrus.bundles</groupId>
             <artifactId>tyrus-standalone-client</artifactId>
             <version>2.2.2</version>
-        </dependency>
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp</artifactId>
-            <version>4.11.0</version>
-        </dependency>
-        <dependency>
-            <groupId>com.squareup.okio</groupId>
-            <artifactId>okio</artifactId>
-            <version>3.5.0</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

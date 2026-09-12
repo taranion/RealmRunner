@@ -257,8 +257,7 @@ public class MUDClientMain extends Application {
 				tabs.getSelectionModel().select(tab);
 				sessionTabs.put(session, tab);
 				
-				logger.log(Level.INFO, session.getStreamFromMUD());
-				logger.log(Level.INFO, session.getStreamToMUD());
+				logger.log(Level.INFO, session.getPipeline().toString());
 				session.setSessionListener(sess -> {
 					logger.log(Level.INFO, "Session {0} changed (Fx={1})", sess.getWorld(), Platform.isFxApplicationThread());
 					if (sess.isClosed()) {

@@ -34,8 +34,8 @@ public class ClientMUDDownParser implements MUDEventProcessor, PipeEvent {
 	 */
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		if (event instanceof MessageEnvelope muddown) {
-			return processMudDown(muddown);			
+		if (event instanceof MUDDownMessageEvent muddownEvent) {
+			return processMudDown(muddownEvent.getMessage());			
 		}
 		return List.of(event);
 	}

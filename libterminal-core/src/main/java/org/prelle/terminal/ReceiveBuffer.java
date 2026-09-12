@@ -2,18 +2,20 @@ package org.prelle.terminal;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.prelle.ansi.ANSIInputStream;
-import org.prelle.ansi.ANSIOutputStream;
 import org.prelle.ansi.AParsedElement;
 import org.prelle.ansi.C0Code;
 import org.prelle.ansi.C0Fragment;
+import org.prelle.ansi.DefaultVT500Listener;
 import org.prelle.ansi.PrintableFragment;
+import org.prelle.ansi.VT500Parser;
 import org.prelle.ansi.commands.CursorUp;
 import org.prelle.ansi.commands.EraseInLine;
 
@@ -65,10 +67,10 @@ public class ReceiveBuffer {
 
 	private DataToTerminalInputStream terminal;
 	private Thread readFromServerThread;
-	private ANSIOutputStream out;
+	private OutputStream out;
 	private List<ReadBufferHandler> readBufferHandler = new ArrayList<>();
 	
-	private ANSIInputStream source;
+	private InputStream source;
 
 	private StringBuilder collectText = new StringBuilder();
 	private List<AParsedElement> collectANSI = new ArrayList<>();
@@ -80,7 +82,7 @@ public class ReceiveBuffer {
 	 */
 	public ReceiveBuffer(DataToTerminalInputStream terminal) {
 		this.terminal = terminal;
-		out = new ANSIOutputStream(terminal.getAsOutputStream());
+		out = terminal.getAsOutputStream();
 		readFromServerThread = new Thread( () -> run(), "ReadBuffer");
 		
 		history = new ArrayList<>();
@@ -93,7 +95,7 @@ public class ReceiveBuffer {
 	}
 
 	//-------------------------------------------------------------------
-	public void setSource(ANSIInputStream source) {
+	public void setSource(InputStream source) {
 		this.source = source;
 		readFromServerThread.start();
 	}
@@ -102,37 +104,39 @@ public class ReceiveBuffer {
 	private void run() {
 		try {
 			currentLine = new ReceivedLine();
+			DefaultVT500Listener listener = new DefaultVT500Listener(java.nio.charset.StandardCharsets.UTF_8);
+			VT500Parser parser = new VT500Parser(listener);
 			while (true) {
 				try {
-					AParsedElement frag = source.readFragment();
-					logger.log(Level.TRACE, "read fragment: " + frag+" ");
-					if (frag==null) {
+					int b = source.read();
+					if (b == -1) {
 						logger.log(Level.WARNING, "Connection lost");
 						for (ReadBufferHandler handler : readBufferHandler) {
 							handler.onConnectionLost();
 						}
 						return;
 					}
-					ReceivedLine toSend = 
-					switch (frag) {
-					case C0Fragment c0 when c0.getCode()==C0Code.RS -> releaseBuffer(c0);
-					case C0Fragment c0 when c0.getCode()==C0Code.CR -> releaseBuffer(c0);
-					case C0Fragment c0 when c0.getCode()==C0Code.LF -> releaseBuffer(c0);
-					case PrintableFragment print -> {
-						collectANSI.add(print);
-						collectText.append(print.getText());
-						yield null;
-					}
-					default -> {
-						collectANSI.add(frag);
-						yield null;
+					parser.parse(b);
+					listener.releaseCollectPrintable();
+					for (AParsedElement frag : listener.consumeFragments()) {
+						logger.log(Level.TRACE, "read fragment: {0}", frag);
+						switch (frag) {
+						case C0Fragment c0 when c0.getCode()==C0Code.RS -> releaseBuffer(c0);
+						case C0Fragment c0 when c0.getCode()==C0Code.CR -> releaseBuffer(c0);
+						case C0Fragment c0 when c0.getCode()==C0Code.LF -> releaseBuffer(c0);
+						case PrintableFragment print -> {
+							collectANSI.add(print);
+							collectText.append(print.getText());
 						}
-					}
-					;
-					
-					synchronized (out) {
-						out.write(frag);
-						out.flush();
+						default -> {
+							collectANSI.add(frag);
+						}
+						}
+						
+						byte[] raw = frag.getRaw();
+						if (raw != null) {
+							terminal.writeToTerminal(raw);
+						}
 					}
 				} catch (IOException e) {
 					logger.log(Level.WARNING, "IOException reading from server", e);

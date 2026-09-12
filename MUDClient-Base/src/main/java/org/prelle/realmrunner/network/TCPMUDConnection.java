@@ -56,26 +56,26 @@ public class TCPMUDConnection extends MUDConnection {
 	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mudevents.MUDEventProcessor#apply(org.prelle.mudevents.PipeEvent)
-	 */
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
 		if (event instanceof BinaryDataEvent binary) {
 			try {
 				out.write(binary.getData());
+				out.flush();
 			} catch (IOException e) {
 				logger.log(Level.WARNING, "IO error while sending data to MUD: {0}", e.getMessage());
-				receivePipe.publish(new ConnectionLostEvent());
+				if (pipeline != null) {
+					pipeline.fireReceive(new ConnectionLostEvent());
+				}
 			}
-		} else
-			logger.log(Level.WARNING, "Unexpected event type received in TCPMUDConnection: {0}", event.getClass().getName());
-		return List.of();
-	}
-
-	@Override
-	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
+			return List.of();
+		}
 		return List.of(event);
 	}
 
@@ -88,22 +88,36 @@ public class TCPMUDConnection extends MUDConnection {
 				while ((bytesRead = in.read(buffer)) != -1) {
 					byte[] data = new byte[bytesRead];
 					System.arraycopy(buffer, 0, data, 0, bytesRead);
-					receivePipe.publish(new BinaryDataEvent(data));
+					if (pipeline != null) {
+						pipeline.fireReceive(new BinaryDataEvent(data));
+					}
 				}
 				closed = true;
 			} catch (IOException e) {
-				logger.log(Level.WARNING, "IO error while reading from MUD: {0}", e.getMessage());
-				receivePipe.publish(new ConnectionLostEvent());
+				if (!closed) {
+					logger.log(Level.WARNING, "IO error while reading from MUD: {0}", e.getMessage());
+					if (pipeline != null) {
+						pipeline.fireReceive(new ConnectionLostEvent());
+					}
+				}
 			}
 		};
-		Thread.startVirtualThread(read);
-		receivePipe.publish(new StartEvent());
+		readThread = Thread.startVirtualThread(read);
 	}
 
 	@Override
 	public void close() {
 		closed = true;
-		readThread.interrupt();		
+		if (readThread != null) {
+			readThread.interrupt();
+		}
+		try {
+			if (socket != null && !socket.isClosed()) {
+				socket.close();
+			}
+		} catch (IOException e) {
+			logger.log(Level.WARNING, "Error closing socket: {0}", e.getMessage());
+		}
 	}
 
 }

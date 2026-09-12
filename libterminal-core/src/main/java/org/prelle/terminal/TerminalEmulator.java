@@ -1,12 +1,9 @@
 package org.prelle.terminal;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.MUDEventProcessor;
 
@@ -20,16 +17,6 @@ public interface TerminalEmulator extends MUDEventProcessor {
 
 	public boolean isLocalEchoActive();
 	public TerminalEmulator setLocalEchoActive(boolean value);
-
-//	//-------------------------------------------------------------------
-//	/**
-//	 * Obtain the stream required to write to the terminal
-//	 * @return
-//	 */
-//	public ANSIOutputStream getOutputStream();
-//
-//	//-------------------------------------------------------------------
-//	public ANSIInputStream getInputStream();
 
 	//-------------------------------------------------------------------
 	/**
@@ -51,14 +38,7 @@ public interface TerminalEmulator extends MUDEventProcessor {
 	public void releaseInputBuffer();
 
 	//-------------------------------------------------------------------
-	public void sendUserInput(String text) ;
-
-	//-------------------------------------------------------------------
-	/** 
-	 * Setup streams, but do not start transmitting/receiving yet.
-	 */
-	@Deprecated
-	FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out);
+	public void sendUserInput(String text);
 
 	//-------------------------------------------------------------------
 	/** 

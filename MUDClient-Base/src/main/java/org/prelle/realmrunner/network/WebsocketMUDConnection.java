@@ -113,6 +113,7 @@ public class WebsocketMUDConnection extends MUDConnection {
 	}
 	
 	
+	private Session session;
 	@Getter private InetAddress host;
 	@Getter private int port;
 	@Getter private String negotiatedSubprotocol;
@@ -128,25 +129,25 @@ public class WebsocketMUDConnection extends MUDConnection {
 		MessageHandler binaryHandler = new MessageHandler.Whole<byte[]>() {
 		    @Override
 		    public void onMessage(byte[] message) {
-		        getReceivePipe().publish(new BinaryDataEvent(message));
+		        if (pipeline != null) {
+		            pipeline.fireReceive(new BinaryDataEvent(message));
+		        }
 		    }
 		};
 		MessageHandler textHandler = new MessageHandler.Whole<String>() {
 		    @Override
 		    public void onMessage(String message) {
 		    	logger.log(Level.INFO,"Received text message: " +supportsTelnet+" ="+ message);
+		    	if (pipeline == null) return;
 		    	if (supportsTelnet) {
 		    		byte[] buf = Base64.getDecoder().decode(message);
-			        getReceivePipe().publish(new BinaryDataEvent(buf));
+			        pipeline.fireReceive(new BinaryDataEvent(buf));
 		    	} else if (supportsMUDDown) {
 					var mudDownMsg = gson.fromJson(message, MessageEnvelope.class);
-					getReceivePipe().publish(mudDownMsg);
+					pipeline.fireReceive(new MUDDownMessageEvent(mudDownMsg));
 		    	} else {
-		    		// Send as ANSI Event with a PrintableDataFragment
-		    		getReceivePipe().publish(new ANSIEvent(new PrintableFragment(message)));
-		    		
+		    		pipeline.fireReceive(new ANSIEvent(new PrintableFragment(message)));
 		    	}
-		        //getReceivePipe().publish(new BinaryDataEvent(this,message));
 		    }
 		};
 		
@@ -161,7 +162,7 @@ public class WebsocketMUDConnection extends MUDConnection {
 				.build();
 		 WebSocketContainer container = ContainerProvider.getWebSocketContainer();
 	        try {
-	        	Session session = container.connectToServer(MyWebSocketClient.class, config, uri);
+	        	this.session = container.connectToServer(MyWebSocketClient.class, config, uri);
 	        	negotiatedSubprotocol = session.getNegotiatedSubprotocol();
 	            System.out.println("Connected to server: "+session.getNegotiatedSubprotocol());
 	        	session.addMessageHandler(binaryHandler);
@@ -191,38 +192,43 @@ public class WebsocketMUDConnection extends MUDConnection {
 	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mudevents.MUDEventProcessor#apply(org.prelle.mudevents.PipeEvent)
-	 */
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		if (event instanceof BinaryDataEvent binary) {
-			logger.log(Level.INFO,"Send binary data of length: "+binary.getData().length);
-			byte[] data = binary.getData();
-			// ToDo: Send on websocket
-		} else
-			logger.log(Level.ERROR, "Unhandled send event type: "+event.getClass().getName());
-		return List.of();
-	}
-
-	@Override
-	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
 		return List.of(event);
 	}
 
+	//-------------------------------------------------------------------
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
+		if (event instanceof BinaryDataEvent binary) {
+			if (session != null && session.isOpen()) {
+				try {
+					session.getBasicRemote().sendBinary(java.nio.ByteBuffer.wrap(binary.getData()));
+				} catch (IOException e) {
+					logger.log(Level.WARNING, "Error sending websocket binary: {0}", e.getMessage());
+					if (pipeline != null) {
+						pipeline.fireReceive(new ConnectionLostEvent());
+					}
+				}
+			}
+			return List.of();
+		}
+		return List.of(event);
+	}
 
 	@Override
 	public void start() {
-		// TODO Auto-generated method stub
-		
 	}
-
 
 	@Override
 	public void close() {
-		// TODO Auto-generated method stub
-		
+		if (session != null && session.isOpen()) {
+			try {
+				session.close();
+			} catch (IOException e) {
+				logger.log(Level.WARNING, "Error closing websocket session: {0}", e.getMessage());
+			}
+		}
 	}
 
 }

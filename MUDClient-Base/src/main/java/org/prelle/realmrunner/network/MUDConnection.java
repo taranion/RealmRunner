@@ -8,20 +8,24 @@ import lombok.Getter;
 /**
  * 
  */
-public abstract class MUDConnection implements MUDEventProcessor{
+public abstract class MUDConnection implements MUDEventProcessor {
 	
-	protected MUDEventPipeline receivePipe;
+	protected MUDEventPipeline pipeline;
 	@Getter protected boolean supportsTelnet;
 	@Getter protected boolean supportsMUDDown;
 	
 	//-------------------------------------------------------------------
 	protected MUDConnection() {
-		//receivePipe = new MUDEventPipeline("RCV", System.getLogger("RCV"));
 	}
 	
 	//-------------------------------------------------------------------
-	public MUDEventPipeline getReceivePipe() {
-		return receivePipe;
+	@Override
+	public void setPipeline(MUDEventPipeline pipeline) {
+		this.pipeline = pipeline;
+	}
+
+	public MUDEventPipeline getPipeline() {
+		return pipeline;
 	}
 
 	public abstract void start();

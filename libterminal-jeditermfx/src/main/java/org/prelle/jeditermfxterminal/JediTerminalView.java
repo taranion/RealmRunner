@@ -16,18 +16,14 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.ANSIInputStream;
-import org.prelle.ansi.ANSIOutputStream;
 import org.prelle.ansi.C0Code;
 import org.prelle.ansi.C0Fragment;
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.ansi.PrintableFragment;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.ansi.ANSIEvent;
 import org.prelle.terminal.FromServerToTerminal;
 import org.prelle.terminal.FromTerminalToServer;
-import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.ReceiveBuffer;
 import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
@@ -49,8 +45,8 @@ public class JediTerminalView implements TerminalEmulator {
 
 	private JediTermFxWidget widget;
 	private JediTtyConnector connector;
-    private ANSIOutputStream out;
-    private ANSIInputStream pin;
+    private OutputStream out;
+    private InputStream pin;
     private MUDEventPipeline pipeOut;
    
     private FromServerToTerminal fromServer;
@@ -299,15 +295,6 @@ public class JediTerminalView implements TerminalEmulator {
 		}
 	}
 
-	@Override
-	public FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out) {
-		logger.log(Level.INFO, "ENTER: connectWith");
-		pin = new ANSIInputStream(in);
-		this.out = new ANSIOutputStream(out);
-
-		return pin;
-	}
-
 	//-------------------------------------------------------------------
 	/**
 	 * @see org.prelle.terminal.TerminalEmulator#sendUserInput(java.lang.String)
@@ -316,13 +303,13 @@ public class JediTerminalView implements TerminalEmulator {
 	public void sendUserInput(String text) {
 		try {
 			if (pipeOut!=null) {
-				pipeOut.publish(new ANSIEvent(new PrintableFragment(text)));
-				pipeOut.publish(new ANSIEvent(new C0Fragment(C0Code.CR)));
-				pipeOut.publish(new ANSIEvent(new C0Fragment(C0Code.LF)));
-			} else {
-				out.write(text);
-				out.write(C0Code.CR);
-				out.write(C0Code.LF);
+				pipeOut.sendToRemote(this, new ANSIEvent(new PrintableFragment(text)));
+				pipeOut.sendToRemote(this, new ANSIEvent(new C0Fragment(C0Code.CR)));
+				pipeOut.sendToRemote(this, new ANSIEvent(new C0Fragment(C0Code.LF)));
+			} else if (out != null) {
+				out.write(text.getBytes(StandardCharsets.UTF_8));
+				out.write(C0Code.CR.code());
+				out.write(C0Code.LF.code());
 				out.flush();
 			}
 			

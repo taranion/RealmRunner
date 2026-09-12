@@ -81,9 +81,12 @@ class MXPInputStreamTest {
 		
 		var expect = "Hello";
 		for (int i=0; i<5; i++) {
-			int read = in.read(tmp);
+			int read = in.read(tmp, 0, 1);
 			assertEquals(1, read);
 			assertEquals(expect.charAt(i), tmp[0]);
+		}
+		while (in.read(tmp) != -1) {
+			// consume rest of stream so MXP tag <B> is parsed
 		}
 		in.close();
 		assertEquals(1, parsedElements.size());

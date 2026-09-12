@@ -27,12 +27,8 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.ANSIInputStream;
-import org.prelle.ansi.ANSIOutputStream;
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.MUDEventPipeline;
-import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.ReceiveBuffer;
 import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
@@ -70,8 +66,8 @@ public class UnixConsoleFFM implements TerminalEmulator {
 
 	private int savedState;
 	private MemorySegment termios, winsize;
-    private ANSIOutputStream out;
-    private ANSIInputStream in;
+    private OutputStream out;
+    private InputStream in;
 
     private Arena arena;
     private MethodHandle tcgetattr, tcsetattr, ioctl;
@@ -130,8 +126,8 @@ public class UnixConsoleFFM implements TerminalEmulator {
  		savedState = getLFlag();
  		logger.log(Level.INFO, "Saved state is {0}", savedState);
 
-        out = new ANSIOutputStream(System.out);
-        in  = new ANSIInputStream(System.in);
+        out = System.out;
+        in  = System.in;
 
         Thread restoreHook = new Thread( () -> {
         	logger.log(Level.INFO, "Resetting cooked mode and local echo");
@@ -399,12 +395,6 @@ public class UnixConsoleFFM implements TerminalEmulator {
 		}
 	}
 
-
-	@Override
-	public FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out) {
-		// TODO Auto-generated method stub
-		return null;
-	}
 
 	@Override
 	public void start() {

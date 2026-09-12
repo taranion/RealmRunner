@@ -26,11 +26,14 @@ import org.prelle.mxp.stream.MXPInputStreamFilter;
 import org.prelle.mxp.telnet.MXPOption;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
-import org.prelle.telnet.mud.MUDServerStatusProtocol;
+import org.prelle.realmrunner.gmcp.GMCPClient;
+import org.prelle.telnet.mud.MUDTerminalTypeStandard;
 import org.prelle.telnet.option.CommunicationRole;
 import org.prelle.telnet.option.EchoMode;
+import org.prelle.telnet.option.SupressGoAhead;
+import org.prelle.telnet.option.TelnetCharset;
+import org.prelle.telnet.option.TelnetEnvironmentOption;
 import org.prelle.telnet.option.TelnetWindowSize;
-import org.prelle.terminal.InputBuffer;
 import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.TerminalEmulator;
 
@@ -54,13 +57,12 @@ public class MUDSession implements MUDEventProcessor {
 	private TerminalEmulator console;
 	
 	private MUDConnection connection;
-	
-	private MUDEventPipeline streamToMUD;
-	private MUDEventPipeline streamFromMUD;
+	private MUDEventPipeline pipeline;
 	
 	private EchoMode echo;
 	private MXPOption mxp;
 	private GMCPHandler gmcp;
+	private GMCPClient gmcpClient;
 	private LLMAutoTranslate translator;
 	private AutoTTS tts;
 	private MXPInputStreamFilter mxpFilter;
@@ -68,11 +70,6 @@ public class MUDSession implements MUDEventProcessor {
 	private Consumer<MUDSession> sessionListener;
     
     private MessageLog messageLog = new MessageLog();
-
-//	//-------------------------------------------------------------------
-//	public static MUDSessionBuilder builder(TerminalEmulator terminal) {
-//		return new MUDSessionBuilder(terminal);
-//	}
 
 	//-------------------------------------------------------------------
     @Builder(setterPrefix = "with")
@@ -84,10 +81,8 @@ public class MUDSession implements MUDEventProcessor {
 		this.world = world;
 		this.subprotocol = websocketSubprotocol;
 		
-		streamToMUD   = new MUDEventPipeline("SND").then(new InputBuffer());
-		
-		connection = createConnection(target);
-		streamFromMUD = connection.getReceivePipe();
+		this.pipeline = new MUDEventPipeline("Session-" + world);
+		this.connection = createConnection(target);
 		
 		if (connection.isSupportsTelnet()) {
 			configureClassicTelnet(connection);
@@ -103,7 +98,7 @@ public class MUDSession implements MUDEventProcessor {
     	InetAddress host = InetAddress.getByName(target.getHost());
 		String scheme = target.getScheme();
 		if (scheme == null || scheme.equals("telnet")) {
-			TCPMUDConnection var= new TCPMUDConnection(host, target.getPort() != -1 ? target.getPort() : 23);
+			TCPMUDConnection var = new TCPMUDConnection(host, target.getPort() != -1 ? target.getPort() : 23);
 			return var;
 		} else if (scheme == null || scheme.equals("telnets")) {
 			TCPSSLMUDConnection var = new TCPSSLMUDConnection(host, target.getPort() != -1 ? target.getPort() : 992);
@@ -117,31 +112,38 @@ public class MUDSession implements MUDEventProcessor {
     
 	//-------------------------------------------------------------------
     private void configureClassicTelnet(MUDConnection connection) {
-		MUDClientTelnet telnet = new MUDClientTelnet();
-		telnet.setReversePipeline(streamToMUD);
 		// GMCP
 		setupGMCP();
-		telnet.add(gmcp);
-		telnet.add(new MUDServerStatusProtocol());
+		
+    	MUDClientTelnet telnet = new MUDClientTelnet(
+				new SupressGoAhead(),
+				new TelnetEnvironmentOption(),
+				new MUDTerminalTypeStandard("Realm Runner", "XTERM-TRUECOLOR", "MTTS 783"),
+				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
+				new TelnetWindowSize(),
+//				mxp,
+				gmcp
+				);
+		gmcpClient = new GMCPClient();
 		ANSILayer ansi = new ANSILayer();
 		
-		telnet.setReversePipeline(streamToMUD);
-		streamFromMUD
-			.then(telnet)
-			.then(ansi)
-			;
-		
-		streamToMUD
-			.then(ansi)
-			.then(telnet)
+		pipeline
 			.then(connection)
-			;
+			.then(telnet)
+			.then(gmcpClient)
+			.then(ansi);
     }
+
+	//-------------------------------------------------------------------
+	public GMCPClient getGMCP() {
+		return gmcpClient;
+	}
     
 	//-------------------------------------------------------------------
     private void configureMUDDown(MUDConnection connection) {
     	ClientMUDDownParser mudDownReceiver = new ClientMUDDownParser();
-    	streamFromMUD
+    	pipeline
+    		.then(connection)
     		.then(mudDownReceiver);
     }
 
@@ -423,7 +425,8 @@ public class MUDSession implements MUDEventProcessor {
 	
 	//-------------------------------------------------------------------
 	public MUDSession withUserInterface(MUDSessionUserInterface ui) {
-		streamFromMUD
+		this.ui = ui;
+		pipeline
 			.then(ui)
 			.then(ui.getTerminal())
 			;
@@ -443,27 +446,29 @@ public class MUDSession implements MUDEventProcessor {
 		console.start();
 		
 		StartEvent startEvent = new StartEvent();
-		streamFromMUD.publish(startEvent);
+		pipeline.fireReceive(startEvent);
 		logger.log(Level.INFO, "LEAVE: MUDSession.start");
 	}
 	
 	//-------------------------------------------------------------------
 	public void close() {
-		logger.log(Level.WARNING, "TODO: closing session");
+		logger.log(Level.INFO, "Closing MUDSession");
 		try {
 			closed = true;
-//			streamToMUD.close();
-//			streamFromMUD.close();
-//			socket.close();
-			getConsole().close();
-			
-			if (translator!=null) translator.onConnectionLost();
-			if (tts!=null) tts.onConnectionLost();
+			if (console != null) {
+				console.close();
+			}
+			if (connection != null) {
+				connection.close();
+			}
+			if (translator != null) translator.onConnectionLost();
+			if (tts != null) tts.onConnectionLost();
 		} catch (Exception e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
+			logger.log(Level.WARNING, "Error closing session: {0}", e.getMessage());
 		}
-		sessionListener.accept(this);
+		if (sessionListener != null) {
+			sessionListener.accept(this);
+		}
 	}
 
 //	@Override
@@ -528,6 +533,13 @@ public class MUDSession implements MUDEventProcessor {
 		return Optional.empty();
 	}
 
+	//-------------------------------------------------------------------
+	public void sendUserInput(String text) {
+		if (pipeline != null && text != null) {
+			pipeline.fireSend(new org.prelle.mudevents.game.UserTypedEvent(text));
+		}
+	}
+
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
 		logger.log(Level.INFO, "MUDSession.apply: "+event.getClass().getSimpleName());
@@ -536,7 +548,6 @@ public class MUDSession implements MUDEventProcessor {
 
 	@Override
 	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
 		return List.of(event);
 	}
 

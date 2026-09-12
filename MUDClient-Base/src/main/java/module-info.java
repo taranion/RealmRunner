@@ -2,6 +2,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.network;
 	exports org.prelle.realmrunner.feature.translate;
 	exports org.prelle.realmrunner.feature.tts;
+	exports org.prelle.realmrunner.gmcp;
 
 	requires org.prelle.gmcp;
 	requires transitive org.prelle.libansi;
@@ -15,8 +16,6 @@ module org.prelle.mud.client.base {
 	requires langchain4j.core;
 	requires langchain4j.ollama;
 	requires org.prelle.mudevents;
-	requires okhttp3;
-	requires okio;
 	requires com.google.gson;
 	requires org.prelle.muddown;
 	requires java.net.http;

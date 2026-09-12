@@ -1,16 +1,12 @@
 package org.prelle.realmrunner.network;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.List;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.MUDEventPipeline;
-import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.ReceiveBuffer;
 import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
@@ -125,16 +121,6 @@ public class DummyTerminal implements TerminalEmulator {
 	public void sendUserInput(String text) {
 		// TODO Auto-generated method stub
 
-	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.terminal.TerminalEmulator#connectWith(org.prelle.terminal.MessageLog, java.io.InputStream, java.io.OutputStream)
-	 */
-	@Override
-	public FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out) {
-		// TODO Auto-generated method stub
-		return null;
 	}
 
 	//-------------------------------------------------------------------

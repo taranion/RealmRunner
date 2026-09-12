@@ -25,12 +25,8 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.function.Consumer;
 
-import org.prelle.ansi.ANSIInputStream;
-import org.prelle.ansi.ANSIOutputStream;
-import org.prelle.ansi.FilteringANSIStream;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.MUDEventPipeline;
-import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.ReceiveBuffer;
 import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
@@ -126,8 +122,8 @@ public class WindowsConsoleFFM implements TerminalEmulator {
     private static final int STD_OUTPUT_HANDLE = -11;
 
 	private int savedStateIn, savedStateOut;
-    private ANSIOutputStream out;
-    private ANSIInputStream in;
+    private OutputStream out;
+    private InputStream in;
 
     private Arena arena;
     private MethodHandle GetStdHandle, GetConsoleMode, SetConsoleMode, GetConsoleScreenBufferInfo;
@@ -200,8 +196,8 @@ public class WindowsConsoleFFM implements TerminalEmulator {
         );
         consoleInfo = arena.allocate(consoleScreenBufferInfoLayout);
 
-        out = new ANSIOutputStream(System.out);
-        in  = new ANSIInputStream(System.in);
+        out = System.out;
+        in  = System.in;
 
       	try {
 			stdOutHandle = (MemorySegment) GetStdHandle.invokeExact(STD_OUTPUT_HANDLE);
@@ -633,12 +629,6 @@ public class WindowsConsoleFFM implements TerminalEmulator {
 
 	@Override
 	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
-		return null;
-	}
-
-	@Override
-	public FilteringANSIStream connectWith(MessageLog log, InputStream in, OutputStream out) {
 		// TODO Auto-generated method stub
 		return null;
 	}
