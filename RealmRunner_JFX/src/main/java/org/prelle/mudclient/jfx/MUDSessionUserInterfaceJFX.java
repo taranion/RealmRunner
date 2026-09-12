@@ -22,11 +22,14 @@ import java.util.stream.Collectors;
 import org.prelle.ghostty.GhosttyTerminalView;
 import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
+import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
+import org.prelle.mud4j.gmcp.Room.RoomInfo;
 import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
+import org.prelle.realmrunner.mapper.graph.RoomInfoAdapter;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudevents.PipeEvent;
@@ -92,6 +95,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private MapView mapView;
 	private VBox mapLayout;
 	private HBox layout;
+	private final Map<String, Double> maxVitals = new ConcurrentHashMap<>();
+	private volatile Vitals lastVitals;
 	
 	private BooleanProperty channelsANSIColor = new SimpleBooleanProperty(true);
 
@@ -330,8 +335,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		logger.log(Level.INFO, "process GMCP command: {0}", gmcpCommand.getName());
 		switch (gmcpCommand) {
 		case Vitals vitals -> onGmcpVitals(vitals);
+		case MaxStats maxStats -> onGmcpMaxStats(maxStats);
 		case AardwolfChannel comm -> onCommChannel(comm);
 		case NukeFireMapLocal nukefire -> onNukeFireMapLocal(nukefire);
+		case RoomInfo roomInfo -> onRoomInfo(roomInfo);
 		default -> {}
 		}
 	}
@@ -343,6 +350,37 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		MapGraph activeGraph = NukeFireMapAdapter.merge(worldMap, localMap);
 		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
 			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onRoomInfo(RoomInfo roomInfo) {
+		logger.log(Level.INFO, "Received Room.Info (num={0}, name={1}, zone={2}, coord={3})",
+				roomInfo.getNum(), roomInfo.getName(), roomInfo.getZone(), roomInfo.getCoord());
+		MapGraph activeGraph = RoomInfoAdapter.merge(worldMap, roomInfo);
+		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
+			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onGmcpMaxStats(MaxStats maxStats) {
+		logger.log(Level.INFO, "Received Char.MaxStats: {0}", maxStats);
+		for (Map.Entry<String, Integer> entry : maxStats.entrySet()) {
+			String key = entry.getKey().toLowerCase();
+			if (key.startsWith("max_")) {
+				key = key.substring(4);
+			} else if (key.startsWith("max")) {
+				key = key.substring(3);
+			} else if (key.endsWith("_max")) {
+				key = key.substring(0, key.length() - 4);
+			} else if (key.endsWith("max")) {
+				key = key.substring(0, key.length() - 3);
+			}
+			maxVitals.put(key, entry.getValue().doubleValue());
+		}
+		if (lastVitals != null) {
+			onGmcpVitals(lastVitals);
 		}
 	}
 
@@ -478,6 +516,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 				max = numericValues.get(key + "_max");
 			} else if (numericValues.containsKey(key + "max")) {
 				max = numericValues.get(key + "max");
+			} else if (maxVitals.containsKey(key)) {
+				max = maxVitals.get(key);
 			}
 
 			String displayName = getDisplayName(key);
@@ -494,6 +534,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 	private void onGmcpVitals(Vitals vitals) {
 		if (vitals == null) return;
+		this.lastVitals = vitals;
 		List<ParsedVital> parsedList = parseVitals(vitals);
 		if (parsedList.isEmpty()) return;
 

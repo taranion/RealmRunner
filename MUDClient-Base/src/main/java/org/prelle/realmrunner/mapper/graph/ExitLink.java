@@ -30,6 +30,15 @@ public class ExitLink {
     }
 
     //-------------------------------------------------------------------
+    public static ExitLink stub(Direction direction) {
+        return new ExitLink(null, null, direction);
+    }
+
+    public static ExitLink stub(String fromRoomId, Direction direction) {
+        return new ExitLink(fromRoomId, null, direction);
+    }
+
+    //-------------------------------------------------------------------
     public boolean isStub() {
         return toRoomId == null || toRoomId.isBlank();
     }

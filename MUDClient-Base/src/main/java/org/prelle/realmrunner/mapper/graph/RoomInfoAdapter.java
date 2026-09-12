@@ -1,0 +1,159 @@
+package org.prelle.realmrunner.mapper.graph;
+
+import java.util.Map;
+import org.prelle.mud4j.gmcp.Room.RoomInfo;
+
+/**
+ * Ingestion adapter to convert and merge standard GMCP Room.Info payloads
+ * (e.g. from Aardwolf or IRE MUDs) into a MapGraph and WorldMap.
+ * Handles incremental relative mapping when server coordinates are static or area-level.
+ */
+public class RoomInfoAdapter {
+
+    //-------------------------------------------------------------------
+    public static MapGraph merge(WorldMap worldMap, RoomInfo roomInfo) {
+        if (worldMap == null || roomInfo == null) {
+            return null;
+        }
+
+        // Determine zone
+        String zoneId = roomInfo.getZone();
+        if (zoneId == null || zoneId.isBlank()) {
+            zoneId = roomInfo.getArea();
+        }
+        if (zoneId == null || zoneId.isBlank()) {
+            zoneId = "default";
+        }
+
+        MapGraph zoneGraph = worldMap.getOrCreateZoneGraph(zoneId);
+        worldMap.setCurrentZoneId(zoneId);
+
+        merge(zoneGraph, roomInfo);
+        return zoneGraph;
+    }
+
+    //-------------------------------------------------------------------
+    public static void merge(MapGraph graph, RoomInfo roomInfo) {
+        if (graph == null || roomInfo == null) {
+            return;
+        }
+
+        String roomId = (roomInfo.getNum() != 0)
+                ? String.valueOf(roomInfo.getNum())
+                : (roomInfo.getId() != null ? roomInfo.getId() : "0");
+
+        // Record zone anchor if provided by server (e.g. Aardwolf world coordinates of this area)
+        if (roomInfo.getCoord() != null && graph.getZoneAnchor() == null) {
+            graph.setZoneAnchor(new Coord3D(roomInfo.getCoord().getX(), roomInfo.getCoord().getY(), roomInfo.getCoord().getZ()));
+        }
+
+        RoomNode room = graph.getRoom(roomId);
+        if (room == null) {
+            room = new RoomNode(roomId);
+        }
+
+        room.setName(roomInfo.getName());
+        if (roomInfo.getZone() != null && !roomInfo.getZone().isBlank()) {
+            room.setZone(roomInfo.getZone());
+        } else if (graph.getZoneId() != null) {
+            room.setZone(graph.getZoneId());
+        }
+        if (roomInfo.getTerrain() != null) {
+            room.setTerrain(roomInfo.getTerrain());
+        }
+        room.setCurrent(true);
+        room.setVisited(true);
+
+        // 1. Determine room coordinate in the local zone grid
+        Coord3D coord = room.getCoord();
+        if (coord == null) {
+            // Check if we can derive coordinate from previous room
+            RoomNode prevRoom = graph.getCurrentRoom();
+            if (prevRoom != null && prevRoom.getCoord() != null && !prevRoom.getId().equals(roomId)) {
+                // A. Did previous room have an exit leading to this room?
+                for (ExitLink link : prevRoom.getAllExits()) {
+                    if (roomId.equals(link.getToRoomId()) && link.getDirection() != null && link.getDirection().getDelta() != null) {
+                        coord = prevRoom.getCoord().plus(link.getDirection().getDelta());
+                        break;
+                    }
+                }
+                // B. If not, does this room have an exit back to previous room?
+                if (coord == null && roomInfo.getExits() != null) {
+                    for (Map.Entry<String, Integer> entry : roomInfo.getExits().entrySet()) {
+                        if (entry.getValue() != null && String.valueOf(entry.getValue()).equals(prevRoom.getId())) {
+                            Direction dir = Direction.parse(entry.getKey());
+                            if (dir != null && dir.opposite() != null && dir.opposite().getDelta() != null) {
+                                coord = prevRoom.getCoord().plus(dir.opposite().getDelta());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // If still null: first room in zone graph, or isolated/teleport room
+            if (coord == null) {
+                if (graph.isEmpty()) {
+                    coord = Coord3D.ZERO;
+                } else {
+                    // Find an unoccupied coordinate
+                    coord = Coord3D.ZERO;
+                    while (graph.getRoomAt(coord) != null && !graph.getRoomAt(coord).getId().equals(roomId)) {
+                        coord = coord.plus(1, 0, 0);
+                    }
+                }
+            }
+        }
+        room.setCoord(coord);
+
+        // 2. Process exits & create neighbor placeholders
+        if (roomInfo.getExits() != null) {
+            for (Map.Entry<String, Integer> exitEntry : roomInfo.getExits().entrySet()) {
+                Direction dir = Direction.parse(exitEntry.getKey());
+                if (dir == null) continue;
+
+                Integer targetVnum = exitEntry.getValue();
+                if (targetVnum != null && targetVnum != 0) {
+                    String targetId = String.valueOf(targetVnum);
+                    ExitLink link = new ExitLink(roomId, targetId, dir);
+                    room.addExit(link);
+
+                    // Ensure target room exists in graph (placeholder if not yet visited)
+                    RoomNode targetRoom = graph.getRoom(targetId);
+                    if (targetRoom == null) {
+                        targetRoom = new RoomNode(targetId);
+                        targetRoom.setZone(room.getZone());
+                        if (dir.getDelta() != null) {
+                            Coord3D targetCoord = coord.plus(dir.getDelta());
+                            RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
+                            if (existingAtTarget == null || existingAtTarget.getId().equals(targetId)) {
+                                targetRoom.setCoord(targetCoord);
+                            }
+                        }
+                        targetRoom.setVisited(false);
+                        graph.upsertRoom(targetRoom);
+                    } else if (targetRoom.getCoord() == null && dir.getDelta() != null) {
+                        Coord3D targetCoord = coord.plus(dir.getDelta());
+                        RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
+                        if (existingAtTarget == null || existingAtTarget.getId().equals(targetId)) {
+                            targetRoom.setCoord(targetCoord);
+                        }
+                    }
+
+                    // Reciprocal exit
+                    Direction opp = dir.opposite();
+                    if (opp != null && targetRoom.getExit(opp) == null) {
+                        targetRoom.addExit(new ExitLink(targetId, roomId, opp));
+                    }
+                } else {
+                    // Stub exit
+                    room.addExit(ExitLink.stub(roomId, dir));
+                }
+            }
+        }
+
+        // 3. Upsert room and set current
+        graph.upsertRoom(room);
+        graph.setCurrentRoom(roomId);
+    }
+}

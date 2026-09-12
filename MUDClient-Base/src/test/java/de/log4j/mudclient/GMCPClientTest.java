@@ -241,4 +241,61 @@ public class GMCPClientTest implements TelnetConstants {
 		assertTrue(payload.startsWith("mudstd.resources.update"), "Payload should be update: " + payload);
 		assertTrue(payload.contains("stamina"), "Payload should contain stamina: " + payload);
 	}
+
+	@Test
+	public void testAardwolfGMCPCommands() {
+		// 1. Room.Info with string details, outside, coord with cont
+		String roomJson = "{ \"num\": 35304, \"name\": \"Pathway around the academy\", \"zone\": \"academy\", \"racebonus\" : 0, \"terrain\": \"field\",  \"mapterrain\": \"\", \"outside\" : 1, \"details\": \"\", \"exits\": { \"e\": 35305, \"w\": 35303 }, \"coord\": { \"id\": 0, \"x\": 30, \"y\": 20, \"cont\": 0 } }";
+		GMCPCommand roomCmd = org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", roomJson);
+		assertNotNull(roomCmd, "room.info must decode");
+		assertTrue(roomCmd instanceof org.prelle.mud4j.gmcp.Room.RoomInfo);
+		org.prelle.mud4j.gmcp.Room.RoomInfo room = (org.prelle.mud4j.gmcp.Room.RoomInfo) roomCmd;
+		assertEquals(35304, room.getNum());
+		assertEquals("Pathway around the academy", room.getName());
+		assertEquals("academy", room.getZone());
+		assertEquals("field", room.getTerrain());
+		assertEquals(1, room.getOutside());
+		assertNotNull(room.getCoord());
+		assertEquals(30, room.getCoord().getX());
+		assertEquals(20, room.getCoord().getY());
+		assertEquals(0, room.getCoord().getCont());
+		assertNotNull(room.getExits());
+		assertEquals(35305, room.getExits().get("e"));
+		assertEquals(35303, room.getExits().get("w"));
+		assertNotNull(room.getDetails());
+		assertTrue(room.getDetails().isEmpty());
+
+		// 2. Char.Vitals
+		String vitalsJson = "{ \"hp\": 184, \"mana\": 112, \"moves\": 550 }";
+		GMCPCommand vitalsCmd = org.prelle.mud4j.gmcp.GMCPManager.decode("char.vitals", vitalsJson);
+		assertNotNull(vitalsCmd);
+		assertTrue(vitalsCmd instanceof Vitals);
+		Vitals vitals = (Vitals) vitalsCmd;
+		assertEquals(184.0, ((Number) vitals.get("hp")).doubleValue());
+
+		// 3. Char.Stats
+		String statsJson = "{ \"str\": 27, \"int\": 13, \"wis\": 14, \"dex\": 15, \"con\": 16, \"luck\": 12, \"hr\": 37, \"dr\": 28, \"saves\": 0 }";
+		GMCPCommand statsCmd = org.prelle.mud4j.gmcp.GMCPManager.decode("char.stats", statsJson);
+		assertNotNull(statsCmd);
+		assertTrue(statsCmd instanceof org.prelle.mud4j.gmcp.Char.Stats);
+		org.prelle.mud4j.gmcp.Char.Stats stats = (org.prelle.mud4j.gmcp.Char.Stats) statsCmd;
+		assertEquals(27, stats.get("str"));
+
+		// 4. Char.MaxStats
+		String maxstatsJson = "{ \"maxhp\": 184, \"maxmana\": 112, \"maxmoves\": 550, \"maxstr\": 20, \"maxint\": 13, \"maxwis\": 14, \"maxdex\": 14, \"maxcon\": 16, \"maxluck\": 12 }";
+		GMCPCommand maxstatsCmd = org.prelle.mud4j.gmcp.GMCPManager.decode("char.maxstats", maxstatsJson);
+		assertNotNull(maxstatsCmd);
+		assertTrue(maxstatsCmd instanceof org.prelle.mud4j.gmcp.Char.MaxStats);
+		org.prelle.mud4j.gmcp.Char.MaxStats maxstats = (org.prelle.mud4j.gmcp.Char.MaxStats) maxstatsCmd;
+		assertEquals(184, maxstats.get("maxhp"));
+
+		// 5. Comm.Channel
+		String commJson = "{ \"chan\": \"newbie\", \"msg\": \"Hello world\", \"player\": \"Kroz\" }";
+		GMCPCommand commCmd = org.prelle.mud4j.gmcp.GMCPManager.decode("comm.channel", commJson);
+		assertNotNull(commCmd);
+		assertTrue(commCmd instanceof org.prelle.mud4j.gmcp.Comm.AardwolfChannel);
+		org.prelle.mud4j.gmcp.Comm.AardwolfChannel comm = (org.prelle.mud4j.gmcp.Comm.AardwolfChannel) commCmd;
+		assertEquals("newbie", comm.getChan());
+		assertEquals("Kroz", comm.getPlayer());
+	}
 }

@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.prelle.mud4j.gmcp.Room.RoomInfo;
 import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
 
 public class MapGraphTest {
@@ -15,6 +16,7 @@ public class MapGraphTest {
 
     @BeforeEach
     void setUp() {
+        org.prelle.realmrunner.gmcp.GMCPClient.registerDefaultPackages();
         graph = new MapGraph();
     }
 
@@ -234,5 +236,80 @@ public class MapGraphTest {
         MapGraph storedZ30 = worldMap.getZoneGraph("30");
         assertNotNull(storedZ30);
         assertEquals(2, storedZ30.size());
+    }
+
+    @Test
+    void testRoomInfoAdapterAardwolf() {
+        WorldMap worldMap = new WorldMap();
+
+        // 1. Ingest Aardwolf room.info for room 35306
+        String roomJson1 = "{ \"num\": 35306, \"name\": \"Pathway around the academy\", \"zone\": \"academy\", \"racebonus\" : 0, \"terrain\": \"field\",  \"mapterrain\": \"\", \"outside\" : 1, \"details\": \"\", \"exits\": { \"e\": 35234, \"w\": 35305 }, \"coord\": { \"id\": 0, \"x\": 30, \"y\": 20, \"cont\": 0 } }";
+        RoomInfo roomInfo1 = (RoomInfo) org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", roomJson1);
+        assertNotNull(roomInfo1);
+
+        MapGraph graph = RoomInfoAdapter.merge(worldMap, roomInfo1);
+        assertNotNull(graph);
+        assertEquals("academy", worldMap.getCurrentZoneId());
+        assertEquals("35306", graph.getCurrentRoomId());
+        assertEquals(new Coord3D(30, 20, 0), graph.getZoneAnchor());
+
+        RoomNode room35306 = graph.getRoom("35306");
+        assertNotNull(room35306);
+        assertEquals("Pathway around the academy", room35306.getName());
+        assertEquals("field", room35306.getTerrain());
+        assertEquals(new Coord3D(0, 0, 0), room35306.getCoord());
+        assertTrue(room35306.isCurrent());
+        assertTrue(room35306.isVisited());
+
+        // Placeholders 35234 (East) and 35305 (West) created
+        RoomNode room35234 = graph.getRoom("35234");
+        assertNotNull(room35234);
+        assertEquals(new Coord3D(1, 0, 0), room35234.getCoord());
+        assertFalse(room35234.isVisited());
+
+        RoomNode room35305 = graph.getRoom("35305");
+        assertNotNull(room35305);
+        assertEquals(new Coord3D(-1, 0, 0), room35305.getCoord());
+        assertFalse(room35305.isVisited());
+
+        // 2. Step East into 35234 (server sends same coord {x: 30, y: 20})
+        String roomJson2 = "{ \"num\": 35234, \"name\": \"Academy Courtyard\", \"zone\": \"academy\", \"racebonus\" : 0, \"terrain\": \"city\",  \"mapterrain\": \"\", \"outside\" : 1, \"details\": \"\", \"exits\": { \"n\": 35307, \"e\": 35233, \"s\": 35232, \"w\": 35306 }, \"coord\": { \"id\": 0, \"x\": 30, \"y\": 20, \"cont\": 0 } }";
+        RoomInfo roomInfo2 = (RoomInfo) org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", roomJson2);
+        RoomInfoAdapter.merge(worldMap, roomInfo2);
+
+        assertEquals("35234", graph.getCurrentRoomId());
+        assertFalse(room35306.isCurrent());
+        assertTrue(room35234.isCurrent());
+        assertTrue(room35234.isVisited());
+        assertEquals("Academy Courtyard", room35234.getName());
+        // Coordinate MUST stay (1, 0, 0) and not collapse to (0, 0, 0) or overwrite 35306
+        assertEquals(new Coord3D(1, 0, 0), room35234.getCoord());
+        assertEquals(new Coord3D(0, 0, 0), room35306.getCoord());
+
+        // Placeholder 35233 (East of 35234) created at (2, 0, 0)
+        RoomNode room35233 = graph.getRoom("35233");
+        assertNotNull(room35233);
+        assertEquals(new Coord3D(2, 0, 0), room35233.getCoord());
+        assertFalse(room35233.isVisited());
+
+        // 3. Step East into 35233 (server sends same coord {x: 30, y: 20})
+        String roomJson3 = "{ \"num\": 35233, \"name\": \"Academy Courtyard Fountain\", \"zone\": \"academy\", \"racebonus\" : 0, \"terrain\": \"afountain\",  \"mapterrain\": \"\", \"outside\" : 1, \"details\": \"\", \"exits\": { \"n\": 35308, \"e\": 35235, \"s\": 35229, \"w\": 35234 }, \"coord\": { \"id\": 0, \"x\": 30, \"y\": 20, \"cont\": 0 } }";
+        RoomInfo roomInfo3 = (RoomInfo) org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", roomJson3);
+        RoomInfoAdapter.merge(worldMap, roomInfo3);
+
+        assertEquals("35233", graph.getCurrentRoomId());
+        assertFalse(room35234.isCurrent());
+        assertTrue(room35233.isCurrent());
+        assertTrue(room35233.isVisited());
+        assertEquals("Academy Courtyard Fountain", room35233.getName());
+        // Coordinate MUST stay (2, 0, 0)
+        assertEquals(new Coord3D(2, 0, 0), room35233.getCoord());
+        assertEquals(new Coord3D(1, 0, 0), room35234.getCoord());
+        assertEquals(new Coord3D(0, 0, 0), room35306.getCoord());
+
+        // All 3 rooms are distinct and in a straight horizontal line
+        assertEquals(graph.getRoom("35306"), graph.getRoomAt(new Coord3D(0, 0, 0)));
+        assertEquals(graph.getRoom("35234"), graph.getRoomAt(new Coord3D(1, 0, 0)));
+        assertEquals(graph.getRoom("35233"), graph.getRoomAt(new Coord3D(2, 0, 0)));
     }
 }

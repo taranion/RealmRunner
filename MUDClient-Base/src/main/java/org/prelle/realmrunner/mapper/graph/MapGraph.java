@@ -20,6 +20,7 @@ public class MapGraph {
 
     private volatile String currentRoomId;
     private volatile String zoneId;
+    private volatile Coord3D zoneAnchor;
 
     //-------------------------------------------------------------------
     public MapGraph() {
@@ -37,6 +38,15 @@ public class MapGraph {
 
     public void setZoneId(String zoneId) {
         this.zoneId = zoneId;
+    }
+
+    //-------------------------------------------------------------------
+    public Coord3D getZoneAnchor() {
+        return zoneAnchor;
+    }
+
+    public void setZoneAnchor(Coord3D zoneAnchor) {
+        this.zoneAnchor = zoneAnchor;
     }
 
     //-------------------------------------------------------------------
@@ -74,6 +84,11 @@ public class MapGraph {
     //-------------------------------------------------------------------
     public int size() {
         return rooms.size();
+    }
+
+    //-------------------------------------------------------------------
+    public boolean isEmpty() {
+        return rooms.isEmpty();
     }
 
     //-------------------------------------------------------------------
