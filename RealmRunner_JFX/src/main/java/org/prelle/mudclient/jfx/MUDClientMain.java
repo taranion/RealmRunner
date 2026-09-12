@@ -79,7 +79,16 @@ public class MUDClientMain extends Application {
 	private Session session;
 	private Map<MUDSession, Tab> sessionTabs;
 	
-	private BooleanProperty darkMode = new SimpleBooleanProperty(false);
+	private static final BooleanProperty darkMode = new SimpleBooleanProperty(false);
+
+	public static BooleanProperty darkModeProperty() {
+		return darkMode;
+	}
+
+	public static boolean isDarkMode() {
+		return darkMode.get();
+	}
+
 	private BooleanProperty musicEnabled = new SimpleBooleanProperty(true);
 	private BooleanProperty soundEnabled = new SimpleBooleanProperty(true);
 	private SwitchIconButton btnTheme, btnMusic, btnSound;
@@ -122,7 +131,7 @@ public class MUDClientMain extends Application {
 	private void initComponents() {
 		btnMusic = new SwitchIconButton(musicEnabled, "musical-note.png", "no-music.png", "Toggle game music");
 		btnSound = new SwitchIconButton(soundEnabled, "sound-waves.png", "no-sound.png", "Toggle game sounds");
-		btnTheme = new SwitchIconButton(darkMode, "day-mode.png", "night-mode2.png", "Toggle light/dakr theme");
+		btnTheme = new SwitchIconButton(darkMode, "day-mode.png", "night-mode2.png", "Toggle light/dark theme");
 	}
 
 	//-------------------------------------------------------------------
@@ -181,6 +190,10 @@ public class MUDClientMain extends Application {
 
 
 		Scene scene = new Scene(root, 1000,1200);
+		var customCss = MUDClientMain.class.getResource("/org/prelle/mudclient/jfx/realmrunner.css");
+		if (customCss != null) {
+			scene.getStylesheets().add(customCss.toExternalForm());
+		}
 		stage.setScene(scene);
 		stage.setWidth(1000);
        

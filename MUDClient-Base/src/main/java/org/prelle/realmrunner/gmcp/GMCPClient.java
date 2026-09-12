@@ -38,6 +38,7 @@ import org.prelle.mud4j.gmcp.mudstandards.resources.ResourcesRequest;
 import org.prelle.mud4j.gmcp.mudstandards.resources.ResourcesUpdate;
 import org.prelle.mud4j.gmcp.mudstandards.resources.UpdatedResource;
 import org.prelle.mud4j.gmcp.mudstandards.room.MudStdRoomPackage;
+import org.prelle.mud4j.gmcp.nukefire.NukeFireMapPackage;
 import org.prelle.mud4j.gmcp.terminal.TerminalPackage;
 import org.prelle.mud4j.gmcp.tilemap.TilemapPackage;
 import org.prelle.mud4j.gmcp.webview.WebviewPackage;
@@ -111,6 +112,7 @@ public class GMCPClient implements MUDEventProcessor {
 		registerPackage(new BeipTilemapPackage());
 		registerPackage(new TerminalPackage());
 		registerPackage(new WebviewPackage());
+		registerPackage(new NukeFireMapPackage());
 	}
 
 	//-------------------------------------------------------------------

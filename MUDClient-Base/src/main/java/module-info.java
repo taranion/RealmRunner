@@ -3,6 +3,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.feature.translate;
 	exports org.prelle.realmrunner.feature.tts;
 	exports org.prelle.realmrunner.gmcp;
+	exports org.prelle.realmrunner.mapper.graph;
 
 	requires org.prelle.gmcp;
 	requires transitive org.prelle.libansi;

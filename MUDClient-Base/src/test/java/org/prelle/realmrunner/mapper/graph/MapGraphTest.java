@@ -1,0 +1,238 @@
+package org.prelle.realmrunner.mapper.graph;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
+
+public class MapGraphTest {
+
+    private MapGraph graph;
+
+    @BeforeEach
+    void setUp() {
+        graph = new MapGraph();
+    }
+
+    @Test
+    void testCoord3DOperations() {
+        Coord3D zero = Coord3D.ZERO;
+        assertEquals(0, zero.x());
+        assertEquals(0, zero.y());
+        assertEquals(0, zero.z());
+
+        Coord3D north = zero.plus(Direction.NORTH);
+        assertEquals(0, north.x());
+        assertEquals(-1, north.y()); // Screen/MUD grid: North is y = -1
+        assertEquals(0, north.z());
+
+        Coord3D east = zero.plus(Direction.EAST);
+        assertEquals(1, east.x());
+        assertEquals(0, east.y());
+
+        Coord3D diff = north.minus(east);
+        assertEquals(-1, diff.x());
+        assertEquals(-1, diff.y());
+        assertEquals(0, diff.z());
+
+        assertEquals(2, north.manhattanDistance(east));
+        assertEquals(Math.sqrt(2), north.distance(east), 0.0001);
+    }
+
+    @Test
+    void testDirectionOppositesAndParsing() {
+        assertEquals(Direction.SOUTH, Direction.NORTH.opposite());
+        assertEquals(Direction.NORTH, Direction.SOUTH.opposite());
+        assertEquals(Direction.WEST, Direction.EAST.opposite());
+        assertEquals(Direction.EAST, Direction.WEST.opposite());
+        assertEquals(Direction.UP, Direction.DOWN.opposite());
+        assertEquals(Direction.DOWN, Direction.UP.opposite());
+        assertEquals(Direction.SOUTHWEST, Direction.NORTHEAST.opposite());
+
+        assertEquals(Direction.NORTH, Direction.parse("north"));
+        assertEquals(Direction.NORTH, Direction.parse("n"));
+        assertEquals(Direction.NORTHEAST, Direction.parse("ne"));
+        assertEquals(Direction.DOWN, Direction.parse("d"));
+        assertEquals(Direction.OTHER, Direction.parse("somewhere_unknown"));
+    }
+
+    @Test
+    void testRoomAndLinkOperations() {
+        RoomNode room1 = new RoomNode("100", "Town Square", new Coord3D(0, 0, 0));
+        RoomNode room2 = new RoomNode("101", "North Gate", new Coord3D(0, -1, 0));
+
+        graph.upsertRoom(room1);
+        graph.upsertRoom(room2);
+
+        assertEquals(2, graph.size());
+        assertEquals(room1, graph.getRoom("100"));
+        assertEquals(room1, graph.getRoomAt(new Coord3D(0, 0, 0)));
+
+        ExitLink link = new ExitLink("100", "101", Direction.NORTH);
+        link.setBidirectional(true);
+        link.setDoorState(DoorState.CLOSED);
+        graph.upsertLink(link);
+
+        assertTrue(room1.hasExit(Direction.NORTH));
+        assertEquals(DoorState.CLOSED, room1.getExit(Direction.NORTH).getDoorState());
+        assertTrue(room1.getExit(Direction.NORTH).isClosed());
+
+        // Reciprocal exit should be created on room2
+        assertTrue(room2.hasExit(Direction.SOUTH));
+        assertEquals("100", room2.getExit(Direction.SOUTH).getToRoomId());
+        assertEquals(DoorState.CLOSED, room2.getExit(Direction.SOUTH).getDoorState());
+    }
+
+    @Test
+    void testCurrentRoomTrackingAndListeners() {
+        List<String> visitedOrder = new ArrayList<>();
+        graph.addListener(new MapGraphListener() {
+            @Override
+            public void onCurrentRoomChanged(RoomNode previous, RoomNode current) {
+                if (current != null) {
+                    visitedOrder.add(current.getId());
+                }
+            }
+        });
+
+        RoomNode room1 = new RoomNode("100", "Start", Coord3D.ZERO);
+        RoomNode room2 = new RoomNode("101", "Next", new Coord3D(1, 0, 0));
+        graph.upsertRoom(room1);
+        graph.upsertRoom(room2);
+
+        graph.setCurrentRoom("100");
+        assertEquals("100", graph.getCurrentRoomId());
+        assertTrue(room1.isCurrent());
+        assertTrue(room1.isVisited());
+
+        graph.setCurrentRoom("101");
+        assertEquals("101", graph.getCurrentRoomId());
+        assertFalse(room1.isCurrent());
+        assertTrue(room2.isCurrent());
+        assertTrue(room2.isVisited());
+
+        assertEquals(List.of("100", "101"), visitedOrder);
+    }
+
+    @Test
+    void testNukeFireMapAdapterIncrementalAnchoring() {
+        // 1. First step at 3001
+        NukeFireMapLocal step1 = new NukeFireMapLocal();
+        step1.setCenter(3001);
+        NukeFireMapLocal.Room r3001_1 = new NukeFireMapLocal.Room(3001, "Temple", 30, "Inside", 0, 0, 0, true, false, false);
+        NukeFireMapLocal.Room r3010_1 = new NukeFireMapLocal.Room(3010, "Square", 30, "Inside", 1, 0, 0, false, false, false);
+        NukeFireMapLocal.Room r3004_1 = new NukeFireMapLocal.Room(3004, "Reading Room", 30, "Inside", 0, -1, 0, false, false, false);
+        step1.setRooms(List.of(r3001_1, r3010_1, r3004_1));
+        step1.setLinks(List.of(
+            new NukeFireMapLocal.Link(3001, 3010, "east", true, false, false, false),
+            new NukeFireMapLocal.Link(3001, 3004, "north", true, false, false, false)
+        ));
+
+        NukeFireMapAdapter.merge(graph, step1);
+        assertEquals(3, graph.size());
+        assertEquals("3001", graph.getCurrentRoomId());
+        assertEquals(new Coord3D(0, 0, 0), graph.getRoom("3001").getCoord());
+        assertEquals(new Coord3D(1, 0, 0), graph.getRoom("3010").getCoord());
+        assertEquals(new Coord3D(0, -1, 0), graph.getRoom("3004").getCoord());
+
+        // 2. Second step moving East to 3010
+        NukeFireMapLocal step2 = new NukeFireMapLocal();
+        step2.setCenter(3010);
+        // Relative to 3010: 3010 is (0,0), 3001 is (-1,0), 3011 is (1,0), 3014 is (0,1)
+        NukeFireMapLocal.Room r3010_2 = new NukeFireMapLocal.Room(3010, "Square", 30, "Inside", 0, 0, 0, true, false, false);
+        NukeFireMapLocal.Room r3001_2 = new NukeFireMapLocal.Room(3001, "Temple", 30, "Inside", -1, 0, 0, false, false, false);
+        NukeFireMapLocal.Room r3011_2 = new NukeFireMapLocal.Room(3011, "Bag's Inn", 30, "Inside", 1, 0, 0, false, false, false);
+        NukeFireMapLocal.Room r3014_2 = new NukeFireMapLocal.Room(3014, "Crater", 30, "Inside", 0, 1, 0, false, false, false);
+        step2.setRooms(List.of(r3010_2, r3001_2, r3011_2, r3014_2));
+        step2.setLinks(List.of(
+            new NukeFireMapLocal.Link(3010, 3011, "east", true, false, false, false),
+            new NukeFireMapLocal.Link(3010, 3014, "south", true, false, false, false)
+        ));
+
+        NukeFireMapAdapter.merge(graph, step2);
+        // Size should be 5 unique rooms (3001, 3010, 3004, 3011, 3014)
+        assertEquals(5, graph.size());
+        assertEquals("3010", graph.getCurrentRoomId());
+        // Coords should be stable in world coordinates:
+        assertEquals(new Coord3D(0, 0, 0), graph.getRoom("3001").getCoord());
+        assertEquals(new Coord3D(1, 0, 0), graph.getRoom("3010").getCoord());
+        assertEquals(new Coord3D(0, -1, 0), graph.getRoom("3004").getCoord());
+        assertEquals(new Coord3D(2, 0, 0), graph.getRoom("3011").getCoord());
+        assertEquals(new Coord3D(1, 1, 0), graph.getRoom("3014").getCoord());
+
+        // 3. Third step moving East to 3011
+        NukeFireMapLocal step3 = new NukeFireMapLocal();
+        step3.setCenter(3011);
+        NukeFireMapLocal.Room r3011_3 = new NukeFireMapLocal.Room(3011, "Bag's Inn", 30, "Inside", 0, 0, 0, true, false, false);
+        NukeFireMapLocal.Room r3012_3 = new NukeFireMapLocal.Room(3012, "Bag's Lounge", 30, "Inside", 1, 0, 0, false, false, false);
+        NukeFireMapLocal.Room r3010_3 = new NukeFireMapLocal.Room(3010, "Square", 30, "Inside", -1, 0, 0, false, false, false);
+        step3.setRooms(List.of(r3011_3, r3012_3, r3010_3));
+        step3.setLinks(List.of(
+            new NukeFireMapLocal.Link(3011, 3012, "east", true, false, false, false)
+        ));
+
+        NukeFireMapAdapter.merge(graph, step3);
+        assertEquals(6, graph.size());
+        assertEquals("3011", graph.getCurrentRoomId());
+        assertEquals(new Coord3D(3, 0, 0), graph.getRoom("3012").getCoord());
+        assertEquals(new Coord3D(2, 0, 0), graph.getRoom("3011").getCoord());
+        assertEquals(new Coord3D(1, 0, 0), graph.getRoom("3010").getCoord());
+    }
+
+    @Test
+    void testWorldMapZoneSwitching() {
+        WorldMap worldMap = new WorldMap();
+
+        // 1. Standing in Room 3005 in Zone 30, with boundary room 4001 in Zone 40
+        NukeFireMapLocal packetZone30 = new NukeFireMapLocal();
+        packetZone30.setCenter(3005);
+        packetZone30.setZone(30);
+        NukeFireMapLocal.Room r3005 = new NukeFireMapLocal.Room(3005, "Northern Gates", 30, "Inside", 0, 0, 0, true, false, false);
+        NukeFireMapLocal.Room r4001_in30 = new NukeFireMapLocal.Room(4001, "Highway", 40, "Smooth", 0, -1, 0, false, false, false);
+        packetZone30.setRooms(List.of(r3005, r4001_in30));
+        packetZone30.setLinks(List.of(
+            new NukeFireMapLocal.Link(3005, 4001, "north", true, false, false, false)
+        ));
+
+        MapGraph graphZ30 = NukeFireMapAdapter.merge(worldMap, packetZone30);
+        assertNotNull(graphZ30);
+        assertEquals("30", graphZ30.getZoneId());
+        assertEquals(1, worldMap.getZoneCount());
+        assertEquals("30", worldMap.getCurrentZoneId());
+        assertEquals("3005", graphZ30.getCurrentRoomId());
+        assertEquals(2, graphZ30.size());
+        // In Zone 30, room 4001 is a boundary room
+        assertEquals("40", graphZ30.getRoom("4001").getZone());
+
+        // 2. Step north into Room 4001 in Zone 40
+        NukeFireMapLocal packetZone40 = new NukeFireMapLocal();
+        packetZone40.setCenter(4001);
+        packetZone40.setZone(40);
+        NukeFireMapLocal.Room r4001 = new NukeFireMapLocal.Room(4001, "Highway", 40, "Smooth", 0, 0, 0, true, false, false);
+        NukeFireMapLocal.Room r3005_in40 = new NukeFireMapLocal.Room(3005, "Northern Gates", 30, "Inside", 0, 1, 0, false, false, false);
+        NukeFireMapLocal.Room r4002 = new NukeFireMapLocal.Room(4002, "Highway 2", 40, "Smooth", 0, -1, 0, false, false, false);
+        packetZone40.setRooms(List.of(r4001, r3005_in40, r4002));
+        packetZone40.setLinks(List.of(
+            new NukeFireMapLocal.Link(4001, 4002, "north", true, false, false, false),
+            new NukeFireMapLocal.Link(3005, 4001, "north", true, false, false, false)
+        ));
+
+        MapGraph graphZ40 = NukeFireMapAdapter.merge(worldMap, packetZone40);
+        assertNotNull(graphZ40);
+        assertNotSame(graphZ30, graphZ40);
+        assertEquals("40", graphZ40.getZoneId());
+        assertEquals(2, worldMap.getZoneCount());
+        assertEquals("40", worldMap.getCurrentZoneId());
+        assertEquals("4001", graphZ40.getCurrentRoomId());
+        assertEquals(3, graphZ40.size());
+
+        // Zone 30 graph is preserved
+        MapGraph storedZ30 = worldMap.getZoneGraph("30");
+        assertNotNull(storedZ30);
+        assertEquals(2, storedZ30.size());
+    }
+}

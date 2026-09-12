@@ -1,0 +1,46 @@
+/* RealmRunner UI Stylesheet - AtlantaFX Theme Integration */
+
+.mud-map-view {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6px;
+    -fx-border-color: -color-border-muted;
+    -fx-border-radius: 6px;
+    -fx-border-width: 1px;
+}
+
+.mud-map-view .map-hud-label {
+    -fx-background-color: -color-bg-subtle;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 10px;
+    -fx-padding: 2px 6px;
+    -fx-background-radius: 3px;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 3px;
+}
+
+.mud-map-view .map-hover-label {
+    -fx-background-color: -color-bg-default;
+    -fx-text-fill: -color-accent-emphasis;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2px 6px;
+    -fx-background-radius: 3px;
+    -fx-border-color: -color-border-default;
+    -fx-border-radius: 3px;
+}
+
+.mud-map-view .map-hud-button {
+    -fx-background-color: -color-bg-subtle;
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2px 7px;
+    -fx-background-radius: 3px;
+    -fx-cursor: hand;
+    -fx-border-color: -color-border-default;
+    -fx-border-radius: 3px;
+}
+
+.mud-map-view .map-hud-button:hover {
+    -fx-background-color: -color-bg-subtle-hover;
+}

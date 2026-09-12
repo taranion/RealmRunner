@@ -24,6 +24,10 @@ import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
+import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
+import org.prelle.realmrunner.mapper.graph.MapGraph;
+import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
+import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.ansi.ANSIEvent;
@@ -75,6 +79,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private Tab tabSettings;
 	private Tab tabMXP;
 	
+	
 	private TabPane channelTabs;
 	private ScrollPane scroll;
 	private HBox bxGauges;
@@ -83,6 +88,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private VBox textLayout;
 	private GhosttyTerminalView console;
 //	private JediTerminalView console;
+	private WorldMap worldMap;
+	private MapView mapView;
 	private VBox mapLayout;
 	private HBox layout;
 	
@@ -158,10 +165,24 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         channelTabs.managedProperty().bind(channelTabs.visibleProperty());
         
         bxGauges = new HBox(10);
+        
+        worldMap = new WorldMap();
+        mapView = new MapView();
+        mapView.setMinWidth(220);
+        mapView.setPrefWidth(280);
+        mapView.setMinHeight(200);
+        mapView.setPrefHeight(280);
 	}
 	
 	//-------------------------------------------------------------------
 	private void initLayout() {
+		// Left column
+		// Top should be the map, below should (later) be a list of entities in the room.
+		VBox bxLeft = new VBox(5, mapView);
+		bxLeft.setMinWidth(220);
+		bxLeft.setPrefWidth(280);
+		VBox.setVgrow(mapView, Priority.NEVER);
+		
 		// Play tab
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
 		VBox bxPlay = new VBox(channelTabs, console.getPane(),  bxGauges, tfInput);
@@ -182,7 +203,16 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		sessionTabs.setMaxHeight(Double.MAX_VALUE);
 		VBox.setVgrow(sessionTabs, Priority.ALWAYS);
 		
-		getChildren().addAll(sessionTabs);
+		// Right column
+		// Top should be the active effects on the player
+		// Below should be another tab with inventory and quests.
+		VBox bxRight = new VBox();
+		
+		// Column Layout
+		HBox bxColumns = new HBox(5, bxLeft, sessionTabs, bxRight);
+		HBox.setHgrow(sessionTabs, Priority.ALWAYS);
+		VBox.setVgrow(bxColumns, Priority.ALWAYS);
+		getChildren().addAll(bxColumns);
 //		AnchorPane.setTopAnchor(layout, 0.0);
 		
 	}
@@ -301,7 +331,18 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		switch (gmcpCommand) {
 		case Vitals vitals -> onGmcpVitals(vitals);
 		case AardwolfChannel comm -> onCommChannel(comm);
+		case NukeFireMapLocal nukefire -> onNukeFireMapLocal(nukefire);
 		default -> {}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onNukeFireMapLocal(NukeFireMapLocal localMap) {
+		logger.log(Level.INFO, "Received NukeFire.Map.Local (center={0}, zone={1}, rooms={2})",
+				localMap.getCenter(), localMap.getZone(), localMap.getRooms() != null ? localMap.getRooms().size() : 0);
+		MapGraph activeGraph = NukeFireMapAdapter.merge(worldMap, localMap);
+		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
+			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
 		}
 	}
 
