@@ -108,7 +108,7 @@ public class GMCPClient implements MUDEventProcessor {
 //		registerPackage(new MudStdCombatPartyPackage());
 //		registerPackage(new MudStdCombatOrderPackage());
 		registerPackage(new MudStdResourcesPackage());
-		registerPackage(new TilemapPackage());
+		//registerPackage(new TilemapPackage());
 		registerPackage(new BeipTilemapPackage());
 		registerPackage(new TerminalPackage());
 		registerPackage(new WebviewPackage());
@@ -210,6 +210,27 @@ public class GMCPClient implements MUDEventProcessor {
 			pipeline.sendToRemote(this, new TelnetCommandEvent(subEv));
 		} else {
 			logger.log(Level.WARNING, "Cannot send GMCP command, no pipeline attached: {0}", command);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Send a GMCP command with package name and JSON payload to the remote MUD server.
+	 */
+	public void send(String packageName, String jsonPayload) {
+		if (packageName == null || packageName.isBlank()) {
+			logger.log(Level.WARNING, "Cannot send GMCP command with empty package name");
+			return;
+		}
+		if (pipeline != null) {
+			String netString = (jsonPayload != null && !jsonPayload.isBlank())
+					? (packageName.trim() + " " + jsonPayload.trim())
+					: packageName.trim();
+			byte[] bytes = netString.getBytes(StandardCharsets.UTF_8);
+			TelnetSubnegotiationEvent subEv = MUDEventsTelnetEventFactory.INSTANCE.createTelnetSubnegotiationEvent(GMCPHandler.CODE, bytes);
+			pipeline.sendToRemote(this, new TelnetCommandEvent(subEv));
+		} else {
+			logger.log(Level.WARNING, "Cannot send GMCP command, no pipeline attached: {0} {1}", packageName, jsonPayload);
 		}
 	}
 

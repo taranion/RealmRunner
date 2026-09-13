@@ -7,6 +7,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.Stage;
+import netscape.javascript.JSObject;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -18,6 +19,9 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Controller and lifecycle manager for MUD frames.
@@ -33,9 +37,37 @@ public class FrameManager {
     private final MUDDockPane dockPane;
     private final Map<String, MUDFrame> activeFrames = new LinkedHashMap<>();
     private final Map<String, Stage> activeStages = new LinkedHashMap<>();
+    private final Map<String, BeipMUWebviewBridge> activeBridges = new LinkedHashMap<>();
+
+    private BiConsumer<String, String> gmcpSender;
+    private Consumer<String> textSender;
+    private BooleanSupplier connectedSupplier = () -> true;
 
     public FrameManager(MUDDockPane dockPane) {
         this.dockPane = dockPane;
+    }
+
+    public void setSessionHandlers(BiConsumer<String, String> gmcpSender, Consumer<String> textSender, BooleanSupplier connectedSupplier) {
+        this.gmcpSender = gmcpSender;
+        this.textSender = textSender;
+        this.connectedSupplier = connectedSupplier;
+    }
+
+    public void notifyConnected() {
+        for (BeipMUWebviewBridge bridge : activeBridges.values()) {
+            bridge.onConnected();
+        }
+    }
+
+    public void dispatchGMCP(String pkg, String json) {
+        if (pkg == null) return;
+        for (BeipMUWebviewBridge bridge : activeBridges.values()) {
+            bridge.onGMCPReceived(pkg, json);
+        }
+    }
+
+    public BeipMUWebviewBridge getBridge(String id) {
+        return activeBridges.get(id);
     }
 
     public MUDDockPane getDockPane() {
@@ -79,31 +111,35 @@ public class FrameManager {
         engine.setOnError(event -> logger.log(Level.WARNING, "[WebView:{0}] JS Error: {1}", id, event.getMessage()));
         engine.setOnAlert(event -> logger.log(Level.INFO, "[WebView:{0}] JS Alert: {1}", id, event.getData()));
 
+        BeipMUWebviewBridge bridge = new BeipMUWebviewBridge(
+                id,
+                (pkg, json) -> {
+                    if (gmcpSender != null) {
+                        gmcpSender.accept(pkg, json);
+                    }
+                },
+                text -> {
+                    if (textSender != null) {
+                        textSender.accept(text);
+                    }
+                },
+                () -> (connectedSupplier != null) ? connectedSupplier.getAsBoolean() : true
+        );
+        activeBridges.put(id, bridge);
+
         AtomicBoolean fallbackAttempted = new AtomicBoolean(false);
+
+        engine.documentProperty().addListener((obs, oldDoc, newDoc) -> {
+            if (newDoc != null) {
+                injectBridge(engine, bridge, id);
+            }
+        });
 
         engine.getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
             logger.log(Level.INFO, "[WebView:{0}] State changed to {1} (msg: {2})", id, newState, engine.getLoadWorker().getMessage());
             if (newState == Worker.State.SUCCEEDED) {
                 logger.log(Level.INFO, "[WebView:{0}] Successfully loaded: {1}", id, url);
-                try {
-                    engine.executeScript(
-                            "if (!window.chrome) window.chrome = {};" +
-                            "if (!window.chrome.webview) window.chrome.webview = {};" +
-                            "if (!window.chrome.webview.hostObjects) window.chrome.webview.hostObjects = {};" +
-                            "if (!window.chrome.webview.hostObjects.client) {" +
-                            "    window.chrome.webview.hostObjects.client = {" +
-                            "        SetOnGMCP: function(p, c) {}," +
-                            "        SendGMCP: function(p, j) {}," +
-                            "        Send: function(t) {}," +
-                            "        SetOnConnect: function(c) {}," +
-                            "        SetOnClose: function(c) {}," +
-                            "        IsConnected: async function() { return false; }" +
-                            "    };" +
-                            "}"
-                    );
-                } catch (Exception e) {
-                    logger.log(Level.DEBUG, "[WebView:{0}] Script initialization error: {1}", id, e.getMessage());
-                }
+                injectBridge(engine, bridge, id);
             } else if (newState == Worker.State.FAILED) {
                 Throwable ex = engine.getLoadWorker().getException();
                 logger.log(Level.WARNING, "[WebView:{0}] Load failed: {1}", id, ex != null ? ex.getMessage() : "unknown error");
@@ -126,6 +162,25 @@ public class FrameManager {
         return webView;
     }
 
+    private void injectBridge(WebEngine engine, BeipMUWebviewBridge bridge, String id) {
+        try {
+            JSObject win = (JSObject) engine.executeScript("window");
+            if (win != null) {
+                win.setMember("__realmrunner_bridge", bridge);
+                engine.executeScript(
+                        "if (!window.chrome) window.chrome = {};" +
+                        "if (!window.chrome.webview) window.chrome.webview = {};" +
+                        "if (!window.chrome.webview.hostObjects) window.chrome.webview.hostObjects = {};" +
+                        "window.chrome.webview.hostObjects.client = window.__realmrunner_bridge;" +
+                        "if (typeof window.__realmrunner_flush_queue === 'function') window.__realmrunner_flush_queue();"
+                );
+                logger.log(Level.INFO, "[WebView:{0}] Injected BeipMU bridge successfully", id);
+            }
+        } catch (Exception e) {
+            logger.log(Level.DEBUG, "[WebView:{0}] Bridge injection deferred/failed: {1}", id, e.getMessage());
+        }
+    }
+
     private void fallbackLoadContent(WebView webView, String id, URL url) {
         Thread.ofVirtual().start(() -> {
             try {
@@ -146,13 +201,32 @@ public class FrameManager {
                             "if (!window.chrome.webview) window.chrome.webview = {};" +
                             "if (!window.chrome.webview.hostObjects) window.chrome.webview.hostObjects = {};" +
                             "if (!window.chrome.webview.hostObjects.client) {" +
-                            "    window.chrome.webview.hostObjects.client = {" +
-                            "        SetOnGMCP: function(p, c) {}," +
-                            "        SendGMCP: function(p, j) {}," +
-                            "        Send: function(t) {}," +
-                            "        SetOnConnect: function(c) {}," +
-                            "        SetOnClose: function(c) {}," +
-                            "        IsConnected: async function() { return false; }" +
+                            "    const queue = [];" +
+                            "    window.chrome.webview.hostObjects.client = new Proxy({}, {" +
+                            "        get(target, prop) {" +
+                            "            if (window.__realmrunner_bridge && typeof window.__realmrunner_bridge[prop] === 'function') {" +
+                            "                return function(...args) { return window.__realmrunner_bridge[prop](...args); };" +
+                            "            }" +
+                            "            if (prop === 'IsConnected') {" +
+                            "                return async function() {" +
+                            "                    return window.__realmrunner_bridge ? window.__realmrunner_bridge.IsConnected() : true;" +
+                            "                };" +
+                            "            }" +
+                            "            return function(...args) {" +
+                            "                if (window.__realmrunner_bridge && typeof window.__realmrunner_bridge[prop] === 'function') {" +
+                            "                    return window.__realmrunner_bridge[prop](...args);" +
+                            "                }" +
+                            "                queue.push({prop, args});" +
+                            "            };" +
+                            "        }" +
+                            "    });" +
+                            "    window.__realmrunner_flush_queue = function() {" +
+                            "        while (queue.length > 0) {" +
+                            "            const item = queue.shift();" +
+                            "            if (window.__realmrunner_bridge && typeof window.__realmrunner_bridge[item.prop] === 'function') {" +
+                            "                window.__realmrunner_bridge[item.prop](...item.args);" +
+                            "            }" +
+                            "        }" +
                             "    };" +
                             "}" +
                             "</script>";
@@ -249,6 +323,11 @@ public class FrameManager {
             }
 
             dockPane.removeFloating(id);
+
+            BeipMUWebviewBridge bridge = activeBridges.remove(id);
+            if (bridge != null) {
+                bridge.onClosed();
+            }
         });
     }
 
@@ -268,6 +347,10 @@ public class FrameManager {
                 }
                 dockPane.removeFloating(id);
             }
+            for (BeipMUWebviewBridge bridge : activeBridges.values()) {
+                bridge.onClosed();
+            }
+            activeBridges.clear();
             activeStages.clear();
             activeFrames.clear();
         });

@@ -286,7 +286,23 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		} else {
 			sessionTabs.getTabs().remove(tabMXP);
 		}
-		
+
+		if (frameManager != null) {
+			frameManager.setSessionHandlers(
+					(pkg, json) -> {
+						if (session != null && session.getGMCP() != null) {
+							session.getGMCP().send(pkg, json);
+						}
+					},
+					text -> {
+						if (session != null) {
+							session.sendUserInput(text);
+						}
+					},
+					() -> session != null && !session.isClosed()
+			);
+			frameManager.notifyConnected();
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -381,6 +397,19 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		case WebviewOpen webOpen -> onWebViewOpen(webOpen);
 		case WebviewClose webClose -> onWebViewClose(webClose);
 		default -> {}
+		}
+
+		if (frameManager != null) {
+			String pkg = gmcpCommand.getName();
+			String json = gmcpCommand.getPayload();
+			if (json == null) {
+				try {
+					json = new com.google.gson.Gson().toJson(gmcpCommand);
+				} catch (Exception e) {
+					logger.log(Level.DEBUG, "Could not serialize GMCP command to JSON: {0}", e.getMessage());
+				}
+			}
+			frameManager.dispatchGMCP(pkg, json);
 		}
 	}
 
