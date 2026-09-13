@@ -25,6 +25,12 @@ import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
+import org.prelle.mud4j.gmcp.mudstandards.frame.FrameClose;
+import org.prelle.mud4j.gmcp.mudstandards.frame.FrameOpen;
+import org.prelle.mud4j.gmcp.webview.WebviewClose;
+import org.prelle.mud4j.gmcp.webview.WebviewOpen;
+import org.prelle.mudclient.jfx.frame.FrameManager;
+import org.prelle.mudclient.jfx.frame.MUDDockPane;
 import org.prelle.realmrunner.mapper.MapUpdateEvent;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
@@ -62,6 +68,7 @@ import javafx.scene.control.TabPane;
 import javafx.scene.control.TabPane.TabClosingPolicy;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -84,6 +91,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	
 	
 	private TabPane channelTabs;
+	private TabPane mapTabs;
 	private ScrollPane scroll;
 	private HBox bxGauges;
 	private VBox historyPane;
@@ -91,9 +99,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private VBox textLayout;
 	private GhosttyTerminalView console;
 //	private JediTerminalView console;
+	private MUDDockPane dockPane;
+	private FrameManager frameManager;
 	private MapView mapView;
 	private VBox mapLayout;
 	private HBox layout;
+	
 	private final Map<String, Double> maxVitals = new ConcurrentHashMap<>();
 	private volatile Vitals lastVitals;
 	
@@ -137,20 +148,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		scroll.setFitToWidth(true);
 
 		console = new GhosttyTerminalView();
-//		console = new JediTerminalView();
-		// console is already on MAX_VALUE
-		
-//		ScrollPane scroll3 = new ScrollPane(console.getPane());
-//		scroll3.setMaxHeight(Double.MAX_VALUE);
-//		scroll3.setMaxWidth(Double.MAX_VALUE);
-//		scroll3.setFitToHeight(true);
-//		scroll3.setFitToWidth(true);
-//		//scroll2.setMaxHeight(400);
-//
+		dockPane = new MUDDockPane(console.getPane());
+		frameManager = new FrameManager(dockPane);
+        
         tfInput  = new TextField();
         tfInput.setPromptText("Your input here...");
         tfInput.setAccessibleText("Enter command here");
-        
         
         sessionTabs = new TabPane();
         sessionTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
@@ -170,34 +173,56 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         
         bxGauges = new HBox(10);
         
+        mapTabs = new TabPane();
+        
         mapView = new MapView();
         mapView.setMinWidth(220);
         mapView.setPrefWidth(280);
         mapView.setMinHeight(200);
         mapView.setPrefHeight(280);
+        mapTabs.getStyleClass().addAll("map-tabs", "dense");
+        mapTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
+        mapTabs.getTabs().add(new Tab("Graph", mapView));
 	}
 	
+	//-------------------------------------------------------------------
+	public FrameManager getFrameManager() {
+		return frameManager;
+	}
+
 	//-------------------------------------------------------------------
 	private void initLayout() {
 		// Left column
 		// Top should be the map, below should (later) be a list of entities in the room.
-		VBox bxLeft = new VBox(5, mapView);
+		VBox bxLeft = new VBox(5, mapTabs);
+		mapView.setMinHeight(320);
 		bxLeft.setMinWidth(320);
 		bxLeft.setPrefWidth(340);
 		VBox.setVgrow(mapView, Priority.NEVER);
 		
-		// Play tab
+		// Right column
+		// Top should be the active effects on the player
+		// Below should be another tab with inventory and quests.
+		VBox bxRight = new VBox();
+
+		// Center area (Channel tabs, internal MUDDockPane with frames around console, gauges, tfInput)
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
-		VBox bxPlay = new VBox(channelTabs, console.getPane(),  bxGauges, tfInput);
-//		VBox.setMargin(channelTabs, new Insets(0, 0, 2, 0));
-		VBox.setVgrow(console.getPane(), Priority.ALWAYS);
+		VBox bxCenter = new VBox(channelTabs, dockPane, bxGauges, tfInput);
+		VBox.setVgrow(dockPane, Priority.ALWAYS);
+		HBox.setHgrow(bxCenter, Priority.ALWAYS);
+
+		// Play tab content: bxLeft + bxCenter + bxRight
+		HBox bxPlay = new HBox(5, bxLeft, bxCenter, bxRight);
+		HBox.setHgrow(bxPlay, Priority.ALWAYS);
+		VBox.setVgrow(bxPlay, Priority.ALWAYS);
+
 		tabPlay = new Tab("Play", bxPlay);
-		tabPlay.getStyleClass().addAll("session-tab","dense");
+		tabPlay.getStyleClass().addAll("session-tab", "dense");
 		
 		// Settings tab
 		tabSettings = new Tab("Settings", new Label("TO Do"));
 		
-		// Settings tab
+		// MXP tab
 		TextArea mxpArea = new TextArea();
 		mxpArea.setPromptText("No MXP custom tags defined for this session.");
 		tabMXP = new Tab("MXP", mxpArea);
@@ -206,18 +231,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		sessionTabs.setMaxHeight(Double.MAX_VALUE);
 		VBox.setVgrow(sessionTabs, Priority.ALWAYS);
 		
-		// Right column
-		// Top should be the active effects on the player
-		// Below should be another tab with inventory and quests.
-		VBox bxRight = new VBox();
-		
-		// Column Layout
-		HBox bxColumns = new HBox(5, bxLeft, sessionTabs, bxRight);
-		HBox.setHgrow(sessionTabs, Priority.ALWAYS);
-		VBox.setVgrow(bxColumns, Priority.ALWAYS);
-		getChildren().addAll(bxColumns);
-//		AnchorPane.setTopAnchor(layout, 0.0);
-		
+		getChildren().addAll(sessionTabs);
 	}
 	
 	//-------------------------------------------------------------------
@@ -312,6 +326,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			}
 		} else if (event instanceof ConnectionLostEvent lost) {
 			logger.log(Level.WARNING, "Connection lost!");
+			if (frameManager != null) {
+				frameManager.closeAll();
+			}
 			session.close();
 			return List.of();
 		} else if (event instanceof MapUpdateEvent mapEvent) {
@@ -327,6 +344,18 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			return List.of();
 		} else if (event instanceof ResourceUpdateEvent resUpdEvent) {
 			onResourceUpdates(resUpdEvent);
+			return List.of();
+		} else if (event instanceof WebviewOpen webOpen) {
+			onWebViewOpen(webOpen);
+			return List.of();
+		} else if (event instanceof WebviewClose webClose) {
+			onWebViewClose(webClose);
+			return List.of();
+		} else if (event instanceof FrameOpen frameOpen) {
+//			onFrameOpen(frameOpen);
+			return List.of();
+		} else if (event instanceof FrameClose frameClose) {
+//			onFrameClose(frameClose);
 			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
@@ -349,8 +378,31 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		case Vitals vitals -> onGmcpVitals(vitals);
 		case MaxStats maxStats -> onGmcpMaxStats(maxStats);
 		case AardwolfChannel comm -> onCommChannel(comm);
+		case WebviewOpen webOpen -> onWebViewOpen(webOpen);
+		case WebviewClose webClose -> onWebViewClose(webClose);
 		default -> {}
 		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onWebViewOpen(WebviewOpen webOpen) {
+		if (webOpen == null || frameManager == null) return;
+		logger.log(Level.INFO, "onWebViewOpen: id={0}, url={1}, dock={2}", webOpen.getId(), webOpen.getUrl(), webOpen.getDock());
+		frameManager.openWebview(
+				webOpen.getId(),
+				webOpen.getUrl(),
+				webOpen.getDock(),
+				webOpen.getWidth(),
+				webOpen.getHeight(),
+				webOpen.getHttpRequestHeaders()
+		);
+	}
+
+	//-------------------------------------------------------------------
+	private void onWebViewClose(WebviewClose webClose) {
+		if (webClose == null || frameManager == null) return;
+		logger.log(Level.INFO, "onWebViewClose: id={0}", webClose.getId());
+		frameManager.closeFrame(webClose.getId());
 	}
 
 	//-------------------------------------------------------------------
