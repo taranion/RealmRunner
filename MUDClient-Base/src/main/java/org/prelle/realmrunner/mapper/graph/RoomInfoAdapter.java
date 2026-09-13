@@ -12,6 +12,11 @@ public class RoomInfoAdapter {
 
     //-------------------------------------------------------------------
     public static MapGraph merge(WorldMap worldMap, RoomInfo roomInfo) {
+        return merge(worldMap, roomInfo, null);
+    }
+
+    //-------------------------------------------------------------------
+    public static MapGraph merge(WorldMap worldMap, RoomInfo roomInfo, Direction pendingDirection) {
         if (worldMap == null || roomInfo == null) {
             return null;
         }
@@ -28,12 +33,17 @@ public class RoomInfoAdapter {
         MapGraph zoneGraph = worldMap.getOrCreateZoneGraph(zoneId);
         worldMap.setCurrentZoneId(zoneId);
 
-        merge(zoneGraph, roomInfo);
+        merge(zoneGraph, roomInfo, pendingDirection);
         return zoneGraph;
     }
 
     //-------------------------------------------------------------------
     public static void merge(MapGraph graph, RoomInfo roomInfo) {
+        merge(graph, roomInfo, null);
+    }
+
+    //-------------------------------------------------------------------
+    public static void merge(MapGraph graph, RoomInfo roomInfo, Direction pendingDirection) {
         if (graph == null || roomInfo == null) {
             return;
         }
@@ -87,6 +97,17 @@ public class RoomInfoAdapter {
                                 break;
                             }
                         }
+                    }
+                }
+                // C. Derive from pending user movement direction
+                if (coord == null && pendingDirection != null && pendingDirection != Direction.OTHER && pendingDirection.getDelta() != null) {
+                    coord = prevRoom.getCoord().plus(pendingDirection.getDelta());
+                    if (prevRoom.getExit(pendingDirection) == null) {
+                        prevRoom.addExit(new ExitLink(prevRoom.getId(), roomId, pendingDirection));
+                    }
+                    Direction opp = pendingDirection.opposite();
+                    if (opp != null && opp != Direction.OTHER && room.getExit(opp) == null) {
+                        room.addExit(new ExitLink(roomId, prevRoom.getId(), opp));
                     }
                 }
             }

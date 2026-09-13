@@ -3,6 +3,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.feature.translate;
 	exports org.prelle.realmrunner.feature.tts;
 	exports org.prelle.realmrunner.gmcp;
+	exports org.prelle.realmrunner.mapper;
 	exports org.prelle.realmrunner.mapper.graph;
 
 	requires org.prelle.gmcp;
@@ -16,7 +17,7 @@ module org.prelle.mud.client.base {
 	requires org.prelle.libmxp;
 	requires langchain4j.core;
 	requires langchain4j.ollama;
-	requires org.prelle.mudevents;
+	requires transitive org.prelle.mudevents;
 	requires com.google.gson;
 	requires org.prelle.muddown;
 	requires java.net.http;

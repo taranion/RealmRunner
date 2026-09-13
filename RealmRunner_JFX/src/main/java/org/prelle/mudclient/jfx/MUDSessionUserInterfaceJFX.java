@@ -25,12 +25,8 @@ import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
-import org.prelle.mud4j.gmcp.Room.RoomInfo;
-import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
+import org.prelle.realmrunner.mapper.MapUpdateEvent;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
-import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
-import org.prelle.realmrunner.mapper.graph.RoomInfoAdapter;
-import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.ansi.ANSIEvent;
@@ -91,7 +87,6 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private VBox textLayout;
 	private GhosttyTerminalView console;
 //	private JediTerminalView console;
-	private WorldMap worldMap;
 	private MapView mapView;
 	private VBox mapLayout;
 	private HBox layout;
@@ -171,7 +166,6 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         
         bxGauges = new HBox(10);
         
-        worldMap = new WorldMap();
         mapView = new MapView();
         mapView.setMinWidth(220);
         mapView.setPrefWidth(280);
@@ -316,6 +310,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			logger.log(Level.WARNING, "Connection lost!");
 			session.close();
 			return List.of();
+		} else if (event instanceof MapUpdateEvent mapEvent) {
+			onMapUpdate(mapEvent);
+			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
 			return List.of();
@@ -337,27 +334,13 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		case Vitals vitals -> onGmcpVitals(vitals);
 		case MaxStats maxStats -> onGmcpMaxStats(maxStats);
 		case AardwolfChannel comm -> onCommChannel(comm);
-		case NukeFireMapLocal nukefire -> onNukeFireMapLocal(nukefire);
-		case RoomInfo roomInfo -> onRoomInfo(roomInfo);
 		default -> {}
 		}
 	}
 
 	//-------------------------------------------------------------------
-	private void onNukeFireMapLocal(NukeFireMapLocal localMap) {
-		logger.log(Level.INFO, "Received NukeFire.Map.Local (center={0}, zone={1}, rooms={2})",
-				localMap.getCenter(), localMap.getZone(), localMap.getRooms() != null ? localMap.getRooms().size() : 0);
-		MapGraph activeGraph = NukeFireMapAdapter.merge(worldMap, localMap);
-		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
-			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
-		}
-	}
-
-	//-------------------------------------------------------------------
-	private void onRoomInfo(RoomInfo roomInfo) {
-		logger.log(Level.INFO, "Received Room.Info (num={0}, name={1}, zone={2}, coord={3})",
-				roomInfo.getNum(), roomInfo.getName(), roomInfo.getZone(), roomInfo.getCoord());
-		MapGraph activeGraph = RoomInfoAdapter.merge(worldMap, roomInfo);
+	private void onMapUpdate(MapUpdateEvent mapEvent) {
+		MapGraph activeGraph = mapEvent.getActiveGraph();
 		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
 			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
 		}

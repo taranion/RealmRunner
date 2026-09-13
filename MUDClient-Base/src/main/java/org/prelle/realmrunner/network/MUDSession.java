@@ -27,6 +27,9 @@ import org.prelle.mxp.telnet.MXPOption;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
 import org.prelle.realmrunner.gmcp.GMCPClient;
+import org.prelle.realmrunner.mapper.MUDMapperProcessor;
+import org.prelle.realmrunner.mapper.graph.WorldMap;
+import org.prelle.telnet.mud.MUDServerDataProtocol;
 import org.prelle.telnet.mud.MUDTerminalTypeStandard;
 import org.prelle.telnet.option.CommunicationRole;
 import org.prelle.telnet.option.EchoMode;
@@ -63,6 +66,7 @@ public class MUDSession implements MUDEventProcessor {
 	private MXPOption mxp;
 	private GMCPHandler gmcp;
 	private GMCPClient gmcpClient;
+	private MUDMapperProcessor mapper;
 	private LLMAutoTranslate translator;
 	private AutoTTS tts;
 	private MXPInputStreamFilter mxpFilter;
@@ -121,16 +125,19 @@ public class MUDSession implements MUDEventProcessor {
 				new MUDTerminalTypeStandard("Realm Runner", "XTERM-TRUECOLOR", "MTTS 783"),
 				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
 				new TelnetWindowSize(),
+				new MUDServerDataProtocol(),
 //				mxp,
 				gmcp
 				);
 		gmcpClient = new GMCPClient();
+		mapper = new MUDMapperProcessor();
 		ANSILayer ansi = new ANSILayer();
 		
 		pipeline
 			.then(connection)
 			.then(telnet)
 			.then(gmcpClient)
+			.then(mapper)
 			.then(ansi);
     }
 
@@ -138,13 +145,25 @@ public class MUDSession implements MUDEventProcessor {
 	public GMCPClient getGMCP() {
 		return gmcpClient;
 	}
+
+	//-------------------------------------------------------------------
+	public MUDMapperProcessor getMapper() {
+		return mapper;
+	}
+
+	//-------------------------------------------------------------------
+	public WorldMap getWorldMap() {
+		return (mapper != null) ? mapper.getWorldMap() : null;
+	}
     
 	//-------------------------------------------------------------------
     private void configureMUDDown(MUDConnection connection) {
     	ClientMUDDownParser mudDownReceiver = new ClientMUDDownParser();
+    	mapper = new MUDMapperProcessor();
     	pipeline
     		.then(connection)
-    		.then(mudDownReceiver);
+    		.then(mudDownReceiver)
+    		.then(mapper);
     }
 
 //	//-------------------------------------------------------------------

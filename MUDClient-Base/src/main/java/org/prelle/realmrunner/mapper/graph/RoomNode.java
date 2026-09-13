@@ -18,7 +18,7 @@ public class RoomNode {
     private String name;
     private String zone;
     private String terrain;
-    private Coord3D coord = Coord3D.ZERO;
+    private Coord3D coord;
     private boolean visited;
     private boolean current;
     private boolean route;
@@ -41,7 +41,7 @@ public class RoomNode {
     public RoomNode(String id, String name, Coord3D coord) {
         this.id = id;
         this.name = name;
-        this.coord = (coord != null) ? coord : Coord3D.ZERO;
+        this.coord = coord;
     }
 
     //-------------------------------------------------------------------
@@ -149,7 +149,7 @@ public class RoomNode {
     }
 
     public void setCoord(Coord3D coord) {
-        this.coord = (coord != null) ? coord : Coord3D.ZERO;
+        this.coord = coord;
     }
 
     public boolean isVisited() {

@@ -95,7 +95,7 @@ public class MapGraph {
     public List<RoomNode> getRoomsAtZ(int z) {
         List<RoomNode> result = new ArrayList<>();
         for (RoomNode room : rooms.values()) {
-            if (room.getCoord().z() == z) {
+            if (room.getCoord() != null && room.getCoord().z() == z) {
                 result.add(room);
             }
         }
@@ -107,7 +107,7 @@ public class MapGraph {
         if (center == null) return Collections.emptyList();
         List<RoomNode> result = new ArrayList<>();
         for (RoomNode room : rooms.values()) {
-            if (room.getCoord().manhattanDistance(center) <= radius) {
+            if (room.getCoord() != null && room.getCoord().manhattanDistance(center) <= radius) {
                 result.add(room);
             }
         }
@@ -149,10 +149,12 @@ public class MapGraph {
         if (room == null || room.getId() == null) return;
 
         RoomNode existing = rooms.put(room.getId(), room);
-        if (existing != null && !existing.getCoord().equals(room.getCoord())) {
+        if (existing != null && existing.getCoord() != null && !existing.getCoord().equals(room.getCoord())) {
             spatialIndex.remove(existing.getCoord(), existing.getId());
         }
-        spatialIndex.put(room.getCoord(), room.getId());
+        if (room.getCoord() != null) {
+            spatialIndex.put(room.getCoord(), room.getId());
+        }
 
         if (room.isCurrent()) {
             setCurrentRoom(room.getId());
@@ -194,7 +196,9 @@ public class MapGraph {
         if (roomId == null) return null;
         RoomNode removed = rooms.remove(roomId);
         if (removed != null) {
-            spatialIndex.remove(removed.getCoord(), roomId);
+            if (removed.getCoord() != null) {
+                spatialIndex.remove(removed.getCoord(), roomId);
+            }
             if (roomId.equals(currentRoomId)) {
                 setCurrentRoom(null);
             }
