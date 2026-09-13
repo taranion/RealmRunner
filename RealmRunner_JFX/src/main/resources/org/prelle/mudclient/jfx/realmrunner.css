@@ -44,3 +44,83 @@
 .mud-map-view .map-hud-button:hover {
     -fx-background-color: -color-bg-subtle-hover;
 }
+
+/* Room Entities Component */
+.room-entities-view {
+    -fx-background-color: transparent;
+}
+
+.room-entities-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+    -fx-padding: 6px 6px 4px 6px;
+    -fx-alignment: center;
+}
+
+.room-entities-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.room-entities-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.room-entities-list {
+    -fx-background-color: transparent;
+}
+
+.room-entity-placeholder {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-style: italic;
+    -fx-font-size: 12px;
+    -fx-padding: 8px 6px;
+}
+
+.room-entity-card {
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-border-width: 1px;
+    -fx-padding: 6px;
+}
+
+.room-entity-card:hover {
+    -fx-background-color: -color-bg-subtle-hover;
+}
+
+.room-entity-icon-box {
+    -fx-min-width: 32px;
+    -fx-min-height: 32px;
+    -fx-pref-width: 32px;
+    -fx-pref-height: 32px;
+    -fx-max-width: 32px;
+    -fx-max-height: 32px;
+    -fx-background-color: transparent;
+    -fx-border-color: -color-border-muted;
+    -fx-border-radius: 0px;
+    -fx-background-radius: 0px;
+    -fx-border-width: 0px;
+    -fx-alignment: center;
+}
+
+.room-entity-icon-fallback {
+    -fx-font-size: 18px;
+}
+
+.room-entity-name {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.room-entity-action-btn {
+    -fx-cursor: hand;
+    -fx-font-size: 11px;
+    -fx-padding: 2px 7px;
+}
+

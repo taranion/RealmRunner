@@ -27,6 +27,10 @@ import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
 import org.prelle.mud4j.gmcp.mudstandards.frame.FrameClose;
 import org.prelle.mud4j.gmcp.mudstandards.frame.FrameOpen;
+import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities;
+import org.prelle.mud4j.gmcp.tilemap.TilemapInfo;
+import org.prelle.mud4j.gmcp.tilemap.TilemapUpdate;
+import org.prelle.mud4j.gmcp.tilemap.Tilesets;
 import org.prelle.mud4j.gmcp.webview.WebviewClose;
 import org.prelle.mud4j.gmcp.webview.WebviewOpen;
 import org.prelle.mudclient.jfx.frame.FrameManager;
@@ -92,6 +96,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	
 	private TabPane channelTabs;
 	private TabPane mapTabs;
+	private Tab tabGraph;
+	private Tab tabTilemap;
 	private ScrollPane scroll;
 	private HBox bxGauges;
 	private VBox historyPane;
@@ -102,6 +108,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private MUDDockPane dockPane;
 	private FrameManager frameManager;
 	private MapView mapView;
+	private TileMapView tileMapView;
+	private RoomEntitiesView roomEntitiesView;
 	private VBox mapLayout;
 	private HBox layout;
 	
@@ -180,9 +188,26 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         mapView.setPrefWidth(280);
         mapView.setMinHeight(200);
         mapView.setPrefHeight(280);
+
+        tileMapView = new TileMapView();
+        tileMapView.setMinWidth(220);
+        tileMapView.setPrefWidth(280);
+        tileMapView.setMinHeight(200);
+        tileMapView.setPrefHeight(280);
+
+        roomEntitiesView = new RoomEntitiesView();
+
         mapTabs.getStyleClass().addAll("map-tabs", "dense");
         mapTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
-        mapTabs.getTabs().add(new Tab("Graph", mapView));
+        tabGraph = new Tab("Graph", mapView);
+        tabTilemap = new Tab("Tilemap", tileMapView);
+        mapTabs.getTabs().add(tabGraph);
+
+        tabTilemap.selectedProperty().addListener((obs, oldV, selected) -> {
+            if (selected) {
+                tileMapView.requestTilemap();
+            }
+        });
 	}
 	
 	//-------------------------------------------------------------------
@@ -193,12 +218,13 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private void initLayout() {
 		// Left column
-		// Top should be the map, below should (later) be a list of entities in the room.
-		VBox bxLeft = new VBox(5, mapTabs);
-		mapView.setMinHeight(320);
-		bxLeft.setMinWidth(320);
-		bxLeft.setPrefWidth(340);
-		VBox.setVgrow(mapView, Priority.NEVER);
+		// Top should be the map, below should be a list of entities in the room.
+		VBox bxLeft = new VBox(5, mapTabs, roomEntitiesView);
+		mapTabs.setMinHeight(352);
+		bxLeft.setMinWidth(352);
+		bxLeft.setPrefWidth(352);
+		VBox.setVgrow(mapTabs, Priority.NEVER);
+		VBox.setVgrow(roomEntitiesView, Priority.ALWAYS);
 		
 		// Right column
 		// Top should be the active effects on the player
@@ -303,6 +329,22 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			);
 			frameManager.notifyConnected();
 		}
+
+		if (tileMapView != null) {
+			tileMapView.setGMCPSender((pkg, json) -> {
+				if (session != null && session.getGMCP() != null) {
+					session.getGMCP().send(pkg, json);
+				}
+			});
+		}
+
+		if (roomEntitiesView != null) {
+			roomEntitiesView.setCommandSender(text -> {
+				if (session != null) {
+					session.sendUserInput(text);
+				}
+			});
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -396,7 +438,36 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		case AardwolfChannel comm -> onCommChannel(comm);
 		case WebviewOpen webOpen -> onWebViewOpen(webOpen);
 		case WebviewClose webClose -> onWebViewClose(webClose);
-		default -> {}
+		case Tilesets tilesets -> {
+			ensureTilemapTabVisible();
+			if (tileMapView != null) tileMapView.handleTilesets(tilesets);
+		}
+		case TilemapInfo info -> {
+			ensureTilemapTabVisible();
+			if (tileMapView != null) tileMapView.handleTilemapInfo(info);
+		}
+		case TilemapUpdate update -> {
+			ensureTilemapTabVisible();
+			if (tileMapView != null) tileMapView.handleTilemapUpdate(update);
+		}
+		case GMCPRoomEntities entities -> {
+			if (roomEntitiesView != null) roomEntitiesView.handleEntities(entities);
+		}
+		default -> {
+			if (roomEntitiesView != null && gmcpCommand.getName() != null && gmcpCommand.getName().equalsIgnoreCase("mudstd.room.entities")) {
+				roomEntitiesView.handleEntitiesJson(gmcpCommand.getPayload());
+			} else if (tileMapView != null && gmcpCommand.getName() != null && gmcpCommand.getName().startsWith("mudstd.tilemap.")) {
+				ensureTilemapTabVisible();
+				String subName = gmcpCommand.getName().substring("mudstd.tilemap.".length());
+				if ("tilesets".equalsIgnoreCase(subName)) {
+					tileMapView.handleTilesetsJson(gmcpCommand.getPayload());
+				} else if ("info".equalsIgnoreCase(subName)) {
+					tileMapView.handleTilemapInfoJson(gmcpCommand.getPayload());
+				} else if ("update".equalsIgnoreCase(subName)) {
+					tileMapView.handleTilemapUpdateJson(gmcpCommand.getPayload());
+				}
+			}
+		}
 		}
 
 		if (frameManager != null) {
@@ -411,6 +482,16 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			}
 			frameManager.dispatchGMCP(pkg, json);
 		}
+	}
+
+	//-------------------------------------------------------------------
+	private void ensureTilemapTabVisible() {
+		Platform.runLater(() -> {
+			if (tabTilemap != null && !mapTabs.getTabs().contains(tabTilemap)) {
+				mapTabs.getTabs().add(0, tabTilemap);
+				mapTabs.getSelectionModel().select(tabTilemap);
+			}
+		});
 	}
 
 	//-------------------------------------------------------------------

@@ -195,7 +195,7 @@ public class MUDClientMain extends Application {
 			scene.getStylesheets().add(customCss.toExternalForm());
 		}
 		stage.setScene(scene);
-		stage.setWidth(1000);
+		stage.setWidth(1500);
        
         stage.initStyle(StageStyle.EXTENDED);
 		stage.show();
