@@ -15,6 +15,24 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import java.io.InputStream;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509ExtendedTrustManager;
+
 import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Room.RoomInfo;
@@ -30,6 +48,8 @@ import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomInfoAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomNode;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
+import org.prelle.realmrunner.mapper.mmp.MMPMapAdapter;
+import org.prelle.realmrunner.mapper.mmp.MUDMappingProtocol;
 import org.prelle.telnet.mud.MUDServerDataProtocol.MSDPSubscribeVariable;
 import org.prelle.telnet.mud.MUDServerDataProtocol.MSDPVariablesEvent;
 
@@ -50,8 +70,20 @@ public class MUDMapperProcessor implements MUDEventProcessor {
 
     private final static Logger logger = System.getLogger("mud.client.mapper");
 
+    static {
+        System.setProperty("jdk.internal.httpclient.disableHostnameVerification", "true");
+    }
+
     private final WorldMap worldMap;
     private final Set<String> subscribedMSDPVariables = new HashSet<>();
+    private final Set<String> loadedMapUrls = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> pendingMapUrls = Collections.synchronizedSet(new HashSet<>());
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .sslContext(createTrustAllSSLContext())
+            .sslParameters(createTrustAllSSLParameters())
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
     private final MsdpRoomDraft msdpDraft = new MsdpRoomDraft();
     private final ScheduledExecutorService debounceScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "MUDMapper-MSDP-Debounce");
@@ -63,6 +95,44 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     private volatile Direction pendingDirection;
     private volatile String lastZoneId;
     private volatile String lastRoomId;
+
+    //-------------------------------------------------------------------
+    private static SSLContext createTrustAllSSLContext() {
+        try {
+            TrustManager[] trustAllCerts = new TrustManager[]{
+                new X509ExtendedTrustManager() {
+                    @Override
+                    public X509Certificate[] getAcceptedIssuers() {
+                        return new X509Certificate[0];
+                    }
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] certs, String authType) {}
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] certs, String authType) {}
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] certs, String authType, Socket socket) {}
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] certs, String authType, Socket socket) {}
+                    @Override
+                    public void checkClientTrusted(X509Certificate[] certs, String authType, SSLEngine engine) {}
+                    @Override
+                    public void checkServerTrusted(X509Certificate[] certs, String authType, SSLEngine engine) {}
+                }
+            };
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAllCerts, new SecureRandom());
+            return sslContext;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to initialize trust-all SSLContext", e);
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private static SSLParameters createTrustAllSSLParameters() {
+        SSLParameters params = new SSLParameters();
+        params.setEndpointIdentificationAlgorithm("");
+        return params;
+    }
 
     //-------------------------------------------------------------------
     public MUDMapperProcessor() {
@@ -136,6 +206,8 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         lastRoomId = null;
         pendingDirection = null;
         subscribedMSDPVariables.clear();
+        loadedMapUrls.clear();
+        pendingMapUrls.clear();
     }
 
     //-------------------------------------------------------------------
@@ -552,7 +624,98 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         RoomNode current = activeGraph.getCurrentRoom();
         this.lastRoomId = (current != null) ? current.getId() : null;
 
+        // Check for attached MMP zone map
+        if (roomInfo.getMap() != null && !roomInfo.getMap().isBlank()) {
+            loadMmpMapAsync(roomInfo.getMap(), newZoneId);
+        }
+
         return new MapUpdateEvent(worldMap, activeGraph, current, zoneChanged, dir);
+    }
+
+    //-------------------------------------------------------------------
+    private void loadMmpMapAsync(String mapUrl, String defaultZoneId) {
+        if (mapUrl == null || mapUrl.isBlank()) {
+            return;
+        }
+        String cleanUrl = mapUrl.trim();
+        if (loadedMapUrls.contains(cleanUrl) || !pendingMapUrls.add(cleanUrl)) {
+            return;
+        }
+
+        logger.log(Level.INFO, "Initiating asynchronous MMP download from: {0}", cleanUrl);
+
+        try {
+            URI uri = URI.create(cleanUrl);
+            if ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme())) {
+                HttpRequest request = HttpRequest.newBuilder(uri)
+                        .GET()
+                        .timeout(Duration.ofSeconds(15))
+                        .header("User-Agent", "RealmRunner/0.0.1")
+                        .build();
+
+                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                        .thenAccept(response -> {
+                            if (response.statusCode() == 200) {
+                                try {
+                                    MUDMappingProtocol mmp = MMPMapAdapter.read(response.body());
+                                    MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
+                                    loadedMapUrls.add(cleanUrl);
+                                    pendingMapUrls.remove(cleanUrl);
+                                    logger.log(Level.INFO, "Successfully loaded MMP map from {0} ({1} rooms in zone {2})",
+                                            cleanUrl, mmp.getRooms() != null ? mmp.getRooms().size() : 0, graph != null ? graph.getZoneId() : defaultZoneId);
+                                    if (pipeline != null && graph != null) {
+                                        logger.log(Level.INFO, "Dispatching MapUpdateEvent downstream for zone {0} ({1} rooms, currentRoom={2})",
+                                                graph.getZoneId(), graph.size(), graph.getCurrentRoom() != null ? graph.getCurrentRoom().getId() : "null");
+                                        pipeline.receiveFromRemote(this, new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null));
+                                    } else {
+                                        logger.log(Level.WARNING, "Cannot dispatch MapUpdateEvent: pipeline={0}, graph={1}", pipeline, graph);
+                                    }
+                                } catch (Exception e) {
+                                    pendingMapUrls.remove(cleanUrl);
+                                    logger.log(Level.WARNING, "Failed to parse MMP XML from " + cleanUrl, e);
+                                }
+                            } else {
+                                pendingMapUrls.remove(cleanUrl);
+                                logger.log(Level.WARNING, "Failed to download MMP from {0}: HTTP {1}", cleanUrl, response.statusCode());
+                            }
+                        })
+                        .exceptionally(ex -> {
+                            pendingMapUrls.remove(cleanUrl);
+                            logger.log(Level.WARNING, "Error downloading MMP from " + cleanUrl, ex);
+                            return null;
+                        });
+            } else if ("file".equalsIgnoreCase(uri.getScheme()) || cleanUrl.startsWith("/")) {
+                try {
+                    Path path = "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : Path.of(cleanUrl);
+                    if (Files.exists(path)) {
+                        try (InputStream in = Files.newInputStream(path)) {
+                            MUDMappingProtocol mmp = MMPMapAdapter.read(in);
+                            MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
+                            loadedMapUrls.add(cleanUrl);
+                            pendingMapUrls.remove(cleanUrl);
+                            logger.log(Level.INFO, "Loaded local MMP map from {0} ({1} rooms)", cleanUrl, mmp.getRooms() != null ? mmp.getRooms().size() : 0);
+                            if (pipeline != null && graph != null) {
+                                logger.log(Level.INFO, "Dispatching MapUpdateEvent downstream for local MMP zone {0} ({1} rooms, currentRoom={2})",
+                                        graph.getZoneId(), graph.size(), graph.getCurrentRoom() != null ? graph.getCurrentRoom().getId() : "null");
+                                pipeline.receiveFromRemote(this, new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null));
+                            }
+                        }
+                    } else {
+                        pendingMapUrls.remove(cleanUrl);
+                        logger.log(Level.WARNING, "MMP file not found: {0}", path);
+                    }
+                } catch (Exception e) {
+                    pendingMapUrls.remove(cleanUrl);
+                    logger.log(Level.WARNING, "Error reading local MMP file " + cleanUrl, e);
+                }
+            } else {
+                pendingMapUrls.remove(cleanUrl);
+                logger.log(Level.WARNING, "Unsupported MMP URL scheme: {0}", cleanUrl);
+            }
+        } catch (Exception e) {
+            pendingMapUrls.remove(cleanUrl);
+            logger.log(Level.WARNING, "Invalid MMP URL: " + cleanUrl, e);
+        }
     }
 
     //-------------------------------------------------------------------

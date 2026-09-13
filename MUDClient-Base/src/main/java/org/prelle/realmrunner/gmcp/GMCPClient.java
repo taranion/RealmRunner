@@ -103,10 +103,10 @@ public class GMCPClient implements MUDEventProcessor {
 		registerPackage(new RoomPackage());
 		registerPackage(new CommPackage());
 		registerPackage(new MudStdFramePackage());
-		registerPackage(new MudStdRoomPackage());
+//		registerPackage(new MudStdRoomPackage());
 		registerPackage(new MUDStdDialogPackage());
-		registerPackage(new MudStdCombatPartyPackage());
-		registerPackage(new MudStdCombatOrderPackage());
+//		registerPackage(new MudStdCombatPartyPackage());
+//		registerPackage(new MudStdCombatOrderPackage());
 		registerPackage(new MudStdResourcesPackage());
 		registerPackage(new TilemapPackage());
 		registerPackage(new BeipTilemapPackage());

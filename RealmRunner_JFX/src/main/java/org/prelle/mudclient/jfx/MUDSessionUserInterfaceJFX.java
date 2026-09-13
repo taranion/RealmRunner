@@ -29,6 +29,10 @@ import org.prelle.realmrunner.mapper.MapUpdateEvent;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.Resource;
+import org.prelle.mudevents.ResourceDefinition;
+import org.prelle.mudevents.ResourceDefinitionEvent;
+import org.prelle.mudevents.ResourceUpdateEvent;
 import org.prelle.mudevents.ansi.ANSIEvent;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
 import org.prelle.realmrunner.network.ConnectionLostEvent;
@@ -178,8 +182,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Left column
 		// Top should be the map, below should (later) be a list of entities in the room.
 		VBox bxLeft = new VBox(5, mapView);
-		bxLeft.setMinWidth(220);
-		bxLeft.setPrefWidth(280);
+		bxLeft.setMinWidth(320);
+		bxLeft.setPrefWidth(340);
 		VBox.setVgrow(mapView, Priority.NEVER);
 		
 		// Play tab
@@ -311,7 +315,18 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			session.close();
 			return List.of();
 		} else if (event instanceof MapUpdateEvent mapEvent) {
+			logger.log(Level.INFO, "UI received MapUpdateEvent: activeGraph={0} (rooms={1}), currentRoom={2}, zoneChanged={3}",
+					mapEvent.getActiveGraph() != null ? mapEvent.getActiveGraph().getZoneId() : "null",
+					mapEvent.getActiveGraph() != null ? mapEvent.getActiveGraph().size() : 0,
+					mapEvent.getCurrentRoom() != null ? mapEvent.getCurrentRoom().getId() : "null",
+					mapEvent.isZoneChanged());
 			onMapUpdate(mapEvent);
+			return List.of();
+		} else if (event instanceof ResourceDefinitionEvent resDefEvent) {
+			onResourceDefinitions(resDefEvent);
+			return List.of();
+		} else if (event instanceof ResourceUpdateEvent resUpdEvent) {
+			onResourceUpdates(resUpdEvent);
 			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
@@ -341,8 +356,25 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private void onMapUpdate(MapUpdateEvent mapEvent) {
 		MapGraph activeGraph = mapEvent.getActiveGraph();
-		if (activeGraph != null && mapView.getMapGraph() != activeGraph) {
-			Platform.runLater(() -> mapView.setMapGraph(activeGraph));
+		logger.log(Level.INFO, "onMapUpdate: activeGraph={0}, rooms={1}, currentRoom={2}, mapView.graph={3}",
+				activeGraph != null ? activeGraph.getZoneId() : "null",
+				activeGraph != null ? activeGraph.size() : 0,
+				mapEvent.getCurrentRoom() != null ? mapEvent.getCurrentRoom().getId() : "null",
+				mapView.getMapGraph() != null ? mapView.getMapGraph().getZoneId() : "null");
+		if (activeGraph != null) {
+			Platform.runLater(() -> {
+				if (mapView.getMapGraph() != activeGraph) {
+					logger.log(Level.INFO, "mapView.setMapGraph({0})", activeGraph.getZoneId());
+					mapView.setMapGraph(activeGraph);
+				} else {
+					logger.log(Level.INFO, "mapView redraw on existing graph ({0} rooms)", activeGraph.size());
+					if (mapView.isAutoCenter() && activeGraph.getCurrentRoom() != null) {
+						mapView.centerOnRoom(activeGraph.getCurrentRoom());
+					}
+					mapView.redraw();
+					mapView.updateHud();
+				}
+			});
 		}
 	}
 
@@ -370,53 +402,67 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private record ParsedVital(String key, String displayName, double current, double max, String color) {}
 
-	private static class VitalBar extends HBox {
-		private final String key;
-		private final Label lblName;
-		private final Label lblValue;
-		private final DoubleProperty progress = new SimpleDoubleProperty(0.0);
-
-		public VitalBar(String key, String displayName, String colorHex) {
-			this.key = key;
-			setAlignment(Pos.CENTER_LEFT);
-			setSpacing(6);
-			setPrefWidth(220);
-			setMinWidth(130);
-
-			lblName = new Label(displayName);
-			lblName.setStyle("-fx-font-weight: bold; -fx-font-size: 11px; -fx-pref-width: 5em");
-			lblName.setMinWidth(Region.USE_PREF_SIZE);
-
-			StackPane track = new StackPane();
-			track.setStyle("-fx-background-color: -fx-box-border, -fx-control-inner-background; -fx-background-insets: 0, 1; -fx-background-radius: 3, 2;");
-			track.setPrefHeight(18);
-			track.setMaxWidth(Double.MAX_VALUE);
-			HBox.setHgrow(track, Priority.ALWAYS);
-
-			Region fill = new Region();
-			fill.setStyle("-fx-background-color: " + colorHex + "; -fx-background-radius: 2;");
-			fill.setMaxHeight(Double.MAX_VALUE);
-			fill.prefWidthProperty().bind(track.widthProperty().multiply(progress));
-			StackPane.setAlignment(fill, Pos.CENTER_LEFT);
-
-			lblValue = new Label("- / -");
-			lblValue.setStyle("-fx-font-weight: bold; -fx-font-size: 11px; -fx-text-fill: #ffffff; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.95), 4, 0.8, 0, 0);");
-			lblValue.setAlignment(Pos.CENTER);
-
-			track.getChildren().addAll(fill, lblValue);
-
-			getChildren().addAll(lblName, track);
-		}
-
-		public void update(double current, double max) {
-			if (max > 0) {
-				lblValue.setText(String.format("%d / %d", (long) current, (long) max));
-				progress.set(Math.max(0.0, Math.min(1.0, current / max)));
-			} else {
-				lblValue.setText(String.format("%d", (long) current));
-				progress.set(1.0);
+	private void onResourceDefinitions(ResourceDefinitionEvent event) {
+		if (event == null || event.data() == null) return;
+		Platform.runLater(() -> {
+			Map<String, ResourceBar> existing = new LinkedHashMap<>();
+			for (var node : bxGauges.getChildren()) {
+				if (node instanceof ResourceBar rb) {
+					existing.put(rb.getKey(), rb);
+				}
 			}
-		}
+
+			List<ResourceDefinition> defs = event.data();
+			List<String> keysToShow = event.keysToShow() != null && event.keysToShow().length > 0
+					? List.of(event.keysToShow())
+					: defs.stream().map(ResourceDefinition::getId).toList();
+
+			bxGauges.getChildren().clear();
+			for (ResourceDefinition def : defs) {
+				if (keysToShow.contains(def.getId())) {
+					ResourceBar bar = existing.get(def.getId());
+					if (bar == null) {
+						String color = def.getRgb() != null && !def.getRgb().isBlank() ? def.getRgb() : getColorForVital(def.getId());
+						String name = def.getName() != null ? def.getName() : getDisplayName(def.getId());
+						String abbrev = def.getShortName() != null ? def.getShortName() : name;
+						bar = new ResourceBar(def.getId(), name, abbrev, color);
+					} else {
+						bar.setDefinition(def);
+					}
+					HBox.setHgrow(bar, Priority.ALWAYS);
+					bxGauges.getChildren().add(bar);
+				}
+			}
+		});
+	}
+
+	private void onResourceUpdates(ResourceUpdateEvent event) {
+		if (event == null || event.resources() == null) return;
+		Platform.runLater(() -> {
+			Map<String, ResourceBar> existing = new LinkedHashMap<>();
+			for (var node : bxGauges.getChildren()) {
+				if (node instanceof ResourceBar rb) {
+					existing.put(rb.getKey(), rb);
+				}
+			}
+
+			for (Map.Entry<String, Resource> entry : event.resources().entrySet()) {
+				String key = entry.getKey();
+				Resource rsrc = entry.getValue();
+				ResourceBar bar = existing.get(key);
+				if (bar == null) {
+					String color = (rsrc.getDefinition() != null && rsrc.getDefinition().getRgb() != null)
+							? rsrc.getDefinition().getRgb() : getColorForVital(key);
+					String name = rsrc.getName() != null ? rsrc.getName() : getDisplayName(key);
+					String abbrev = rsrc.getShortName() != null ? rsrc.getShortName() : name;
+					bar = new ResourceBar(key, name, abbrev, color);
+					HBox.setHgrow(bar, Priority.ALWAYS);
+					bxGauges.getChildren().add(bar);
+					existing.put(key, bar);
+				}
+				bar.update(rsrc);
+			}
+		});
 	}
 
 	private static int getVitalPriority(String key) {
@@ -522,10 +568,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		if (parsedList.isEmpty()) return;
 
 		Platform.runLater(() -> {
-			Map<String, VitalBar> existing = new LinkedHashMap<>();
+			Map<String, ResourceBar> existing = new LinkedHashMap<>();
 			for (var node : bxGauges.getChildren()) {
-				if (node instanceof VitalBar vb) {
-					existing.put(vb.key, vb);
+				if (node instanceof ResourceBar rb) {
+					existing.put(rb.getKey(), rb);
 				}
 			}
 
@@ -535,14 +581,14 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			if (structureChanged) {
 				bxGauges.getChildren().clear();
 				for (ParsedVital pv : parsedList) {
-					VitalBar bar = new VitalBar(pv.key(), pv.displayName(), pv.color());
+					ResourceBar bar = new ResourceBar(pv.key(), pv.displayName(), pv.displayName(), pv.color());
 					HBox.setHgrow(bar, Priority.ALWAYS);
 					bar.update(pv.current(), pv.max());
 					bxGauges.getChildren().add(bar);
 				}
 			} else {
 				for (ParsedVital pv : parsedList) {
-					VitalBar bar = existing.get(pv.key());
+					ResourceBar bar = existing.get(pv.key());
 					if (bar != null) {
 						bar.update(pv.current(), pv.max());
 					}

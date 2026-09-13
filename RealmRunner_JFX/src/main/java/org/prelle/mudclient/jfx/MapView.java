@@ -25,6 +25,7 @@ import javafx.beans.property.SimpleDoubleProperty;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.geometry.Insets;
+import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
@@ -312,6 +313,48 @@ public class MapView extends StackPane {
         return autoCenter;
     }
 
+    public boolean isAutoCenter() {
+        return autoCenter.get();
+    }
+
+    public void setAutoCenter(boolean value) {
+        autoCenter.set(value);
+    }
+
+    //-------------------------------------------------------------------
+    public double getEffectiveGridStep() {
+        MapGraph graph = mapGraph.get();
+        if (graph == null || graph.isEmpty()) {
+            return BASE_GRID_STEP;
+        }
+        double totalDistance = 0.0;
+        int edgeCount = 0;
+        for (RoomNode room : graph.getRooms()) {
+            if (room.getCoord() == null) continue;
+            for (ExitLink exit : room.getAllExits()) {
+                if (exit.isStub()) continue;
+                RoomNode target = graph.getRoom(exit.getToRoomId());
+                if (target != null && target.getCoord() != null && target.getCoord().z() == room.getCoord().z()) {
+                    double dx = target.getCoord().x() - room.getCoord().x();
+                    double dy = target.getCoord().y() - room.getCoord().y();
+                    double dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist > 0.01) {
+                        totalDistance += dist;
+                        edgeCount++;
+                    }
+                }
+            }
+        }
+        if (edgeCount == 0) {
+            return BASE_GRID_STEP;
+        }
+        double avgDistance = totalDistance / edgeCount;
+        if (avgDistance > 1.5) {
+            return Math.max(8.0, BASE_GRID_STEP / avgDistance);
+        }
+        return BASE_GRID_STEP;
+    }
+
     //-------------------------------------------------------------------
     public void centerOnPlayer() {
         MapGraph graph = mapGraph.get();
@@ -327,8 +370,9 @@ public class MapView extends StackPane {
     public void centerOnRoom(RoomNode room) {
         if (room == null || room.getCoord() == null) return;
         currentZ.set(room.getCoord().z());
-        cameraX = room.getCoord().x() * BASE_GRID_STEP;
-        cameraY = room.getCoord().y() * BASE_GRID_STEP;
+        double step = getEffectiveGridStep();
+        cameraX = room.getCoord().x() * step;
+        cameraY = room.getCoord().y() * step;
         redraw();
     }
 
@@ -339,7 +383,7 @@ public class MapView extends StackPane {
     }
 
     //-------------------------------------------------------------------
-    private void updateHud() {
+    public void updateHud() {
         MapGraph graph = mapGraph.get();
         int totalRooms = (graph != null) ? graph.size() : 0;
         int z = currentZ.get();
@@ -356,13 +400,14 @@ public class MapView extends StackPane {
         double z = zoom.get();
         double cx = getWidth() / 2.0;
         double cy = getHeight() / 2.0;
+        double step = getEffectiveGridStep();
 
         double roomPixelSize = BASE_ROOM_SIZE * z;
         double halfSize = roomPixelSize / 2.0;
 
         for (RoomNode room : graph.getRoomsAtZ(currentZ.get())) {
-            double rx = cx + (room.getCoord().x() * BASE_GRID_STEP - cameraX) * z;
-            double ry = cy + (room.getCoord().y() * BASE_GRID_STEP - cameraY) * z;
+            double rx = cx + (room.getCoord().x() * step - cameraX) * z;
+            double ry = cy + (room.getCoord().y() * step - cameraY) * z;
 
             if (screenX >= rx - halfSize && screenX <= rx + halfSize &&
                 screenY >= ry - halfSize && screenY <= ry + halfSize) {
@@ -404,16 +449,20 @@ public class MapView extends StackPane {
         double roomPixelSize = BASE_ROOM_SIZE * z;
         double cornerRadius = 6.0 * z;
 
+        double step = getEffectiveGridStep();
+
         // 2. Links / Exits Layer
         Set<String> drawnLinks = new HashSet<>();
+        double halfSize = roomPixelSize / 2.0;
+
         for (RoomNode room : floorRooms) {
-            double rx1 = cx + (room.getCoord().x() * BASE_GRID_STEP - cameraX) * z;
-            double ry1 = cy + (room.getCoord().y() * BASE_GRID_STEP - cameraY) * z;
+            double rx1 = cx + (room.getCoord().x() * step - cameraX) * z;
+            double ry1 = cy + (room.getCoord().y() * step - cameraY) * z;
 
             for (ExitLink link : room.getAllExits()) {
                 if (link.isStub()) {
-                    // Draw short stub
-                    drawStub(gc, rx1, ry1, link.getDirection(), z);
+                    // Draw short stub starting at room port
+                    drawStub(gc, rx1, ry1, link.getDirection(), halfSize, z);
                     continue;
                 }
 
@@ -428,10 +477,23 @@ public class MapView extends StackPane {
 
                     if (!drawnLinks.contains(linkKey)) {
                         drawnLinks.add(linkKey);
-                        double rx2 = cx + (target.getCoord().x() * BASE_GRID_STEP - cameraX) * z;
-                        double ry2 = cy + (target.getCoord().y() * BASE_GRID_STEP - cameraY) * z;
+                        double rx2 = cx + (target.getCoord().x() * step - cameraX) * z;
+                        double ry2 = cy + (target.getCoord().y() * step - cameraY) * z;
                         boolean crossZone = (room.getZone() != null && target.getZone() != null && !room.getZone().equals(target.getZone()));
-                        drawLink(gc, rx1, ry1, rx2, ry2, link, z, crossZone);
+
+                        Direction dir1 = link.getDirection();
+                        Direction dir2 = null;
+                        for (ExitLink backLink : target.getAllExits()) {
+                            if (room.getId().equals(backLink.getToRoomId())) {
+                                dir2 = backLink.getDirection();
+                                break;
+                            }
+                        }
+                        if (dir2 == null && dir1 != null) {
+                            dir2 = dir1.opposite();
+                        }
+
+                        drawLink(gc, rx1, ry1, dir1, rx2, ry2, dir2, halfSize, link, z, crossZone);
                     }
                 }
             }
@@ -439,8 +501,8 @@ public class MapView extends StackPane {
 
         // 3. Rooms Layer
         for (RoomNode room : floorRooms) {
-            double rx = cx + (room.getCoord().x() * BASE_GRID_STEP - cameraX) * z;
-            double ry = cy + (room.getCoord().y() * BASE_GRID_STEP - cameraY) * z;
+            double rx = cx + (room.getCoord().x() * step - cameraX) * z;
+            double ry = cy + (room.getCoord().y() * step - cameraY) * z;
 
             // Frustum culling
             if (rx + roomPixelSize < 0 || rx - roomPixelSize > w || ry + roomPixelSize < 0 || ry - roomPixelSize > h) {
@@ -452,8 +514,38 @@ public class MapView extends StackPane {
     }
 
     //-------------------------------------------------------------------
+    private Point2D getPort(double rx, double ry, Direction dir, double halfSize) {
+        if (dir == null) return new Point2D(rx, ry);
+        return switch (dir) {
+            case NORTH -> new Point2D(rx, ry - halfSize);
+            case SOUTH -> new Point2D(rx, ry + halfSize);
+            case WEST -> new Point2D(rx - halfSize, ry);
+            case EAST -> new Point2D(rx + halfSize, ry);
+            case NORTHWEST -> new Point2D(rx - halfSize, ry - halfSize);
+            case NORTHEAST -> new Point2D(rx + halfSize, ry - halfSize);
+            case SOUTHWEST -> new Point2D(rx - halfSize, ry + halfSize);
+            case SOUTHEAST -> new Point2D(rx + halfSize, ry + halfSize);
+            default -> new Point2D(rx, ry);
+        };
+    }
+
+    private static boolean isHorizontal(Direction d) {
+        return d == Direction.WEST || d == Direction.EAST;
+    }
+
+    private static boolean isVertical(Direction d) {
+        return d == Direction.NORTH || d == Direction.SOUTH;
+    }
+
+    //-------------------------------------------------------------------
     private void drawGridDots(GraphicsContext gc, double w, double h, double cx, double cy, double z, boolean dark) {
-        double step = BASE_GRID_STEP * z;
+        double baseStep = getEffectiveGridStep();
+        double displayStep = baseStep * z;
+        int factor = 1;
+        while (displayStep * factor < 32.0) {
+            factor *= (factor == 1) ? 5 : 2;
+        }
+        double step = displayStep * factor;
         if (step < 16) return; // Too dense to draw
 
         gc.setFill(dark ? Color.rgb(255, 255, 255, 0.12) : Color.rgb(0, 0, 0, 0.12));
@@ -468,9 +560,12 @@ public class MapView extends StackPane {
     }
 
     //-------------------------------------------------------------------
-    private void drawLink(GraphicsContext gc, double x1, double y1, double x2, double y2, ExitLink link, double z, boolean crossZone) {
+    private void drawLink(GraphicsContext gc, double rx1, double ry1, Direction dir1,
+                          double rx2, double ry2, Direction dir2, double halfSize,
+                          ExitLink link, double z, boolean crossZone) {
         gc.save();
         gc.setLineCap(StrokeLineCap.ROUND);
+        gc.setLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
         if (crossZone) {
             gc.setGlobalAlpha(0.5);
             gc.setLineDashes(4.0 * z, 3.0 * z);
@@ -485,26 +580,54 @@ public class MapView extends StackPane {
             gc.setLineWidth(2.0 * z);
         }
 
-        gc.strokeLine(x1, y1, x2, y2);
+        Point2D p1 = getPort(rx1, ry1, dir1, halfSize);
+        Point2D p2 = getPort(rx2, ry2, dir2, halfSize);
+
+        Point2D corner = null;
+        if (dir1 != null && dir2 != null) {
+            if (isHorizontal(dir1) && isVertical(dir2)) {
+                corner = new Point2D(p2.getX(), p1.getY());
+            } else if (isVertical(dir1) && isHorizontal(dir2)) {
+                corner = new Point2D(p1.getX(), p2.getY());
+            }
+        }
+
+        if (corner != null) {
+            gc.strokeLine(p1.getX(), p1.getY(), corner.getX(), corner.getY());
+            gc.strokeLine(corner.getX(), corner.getY(), p2.getX(), p2.getY());
+        } else {
+            gc.strokeLine(p1.getX(), p1.getY(), p2.getX(), p2.getY());
+        }
 
         // Door markers
-        if (link.isLocked()) {
-            double midX = (x1 + x2) / 2.0;
-            double midY = (y1 + y2) / 2.0;
-            gc.setFill(Color.web("#cf222e")); // Red
-            gc.fillRect(midX - 3 * z, midY - 3 * z, 6 * z, 6 * z);
-        } else if (link.isClosed()) {
-            double midX = (x1 + x2) / 2.0;
-            double midY = (y1 + y2) / 2.0;
-            gc.setFill(Color.web("#d29922")); // Yellow/amber
-            gc.fillRect(midX - 3 * z, midY - 3 * z, 6 * z, 6 * z);
+        if (link.isLocked() || link.isClosed()) {
+            Point2D mid;
+            if (corner != null) {
+                double len1 = p1.distance(corner);
+                double len2 = corner.distance(p2);
+                if (len1 >= len2) {
+                    mid = p1.midpoint(corner);
+                } else {
+                    mid = corner.midpoint(p2);
+                }
+            } else {
+                mid = p1.midpoint(p2);
+            }
+
+            if (link.isLocked()) {
+                gc.setFill(Color.web("#cf222e")); // Red
+                gc.fillRect(mid.getX() - 3 * z, mid.getY() - 3 * z, 6 * z, 6 * z);
+            } else if (link.isClosed()) {
+                gc.setFill(Color.web("#d29922")); // Yellow/amber
+                gc.fillRect(mid.getX() - 3 * z, mid.getY() - 3 * z, 6 * z, 6 * z);
+            }
         }
 
         gc.restore();
     }
 
     //-------------------------------------------------------------------
-    private void drawStub(GraphicsContext gc, double x, double y, Direction dir, double z) {
+    private void drawStub(GraphicsContext gc, double rx, double ry, Direction dir, double halfSize, double z) {
         if (dir == null || dir.getDelta() == null) return;
         gc.save();
         boolean dark = MUDClientMain.isDarkMode();
@@ -512,11 +635,12 @@ public class MapView extends StackPane {
         gc.setStroke(stubColor);
         gc.setLineWidth(1.5 * z);
 
-        double stubLength = 18.0 * z;
-        double ex = x + dir.getDx() * stubLength;
-        double ey = y + dir.getDy() * stubLength;
+        Point2D start = getPort(rx, ry, dir, halfSize);
+        double stubLength = 14.0 * z;
+        double ex = start.getX() + dir.getDx() * stubLength;
+        double ey = start.getY() + dir.getDy() * stubLength;
 
-        gc.strokeLine(x, y, ex, ey);
+        gc.strokeLine(start.getX(), start.getY(), ex, ey);
         gc.setFill(stubColor);
         gc.fillOval(ex - 2 * z, ey - 2 * z, 4 * z, 4 * z);
         gc.restore();

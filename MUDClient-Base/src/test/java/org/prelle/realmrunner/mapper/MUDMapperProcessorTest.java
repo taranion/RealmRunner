@@ -395,4 +395,73 @@ public class MUDMapperProcessorTest {
         assertEquals("Silent Sanctuary", emittedUpdates.get(0).getCurrentRoom().getName());
         assertEquals("Temple", emittedUpdates.get(0).getActiveGraph().getZoneId());
     }
+
+    @Test
+    void testMMPMapLoadingViaRoomInfo() throws Exception {
+        java.nio.file.Path tempMmp = java.nio.file.Files.createTempFile("zone_mmp", ".xml");
+        String mmpXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <map>
+               <rooms>
+                  <room environment="outdoor" id="1001001" title="Garden Path">
+                     <coord x="5" y="5" z="0"/>
+                     <exit direction="north" target="1001002"/>
+                  </room>
+                  <room environment="indoor" id="1001002" title="Cottage Porch">
+                     <coord x="5" y="4" z="0"/>
+                     <exit direction="south" target="1001001"/>
+                  </room>
+               </rooms>
+            </map>
+            """;
+        java.nio.file.Files.writeString(tempMmp, mmpXml);
+
+        MUDEventPipeline pipeline = new MUDEventPipeline("MMPTestPipeline");
+        List<MapUpdateEvent> emittedUpdates = new ArrayList<>();
+
+        MUDEventProcessor collector = new MUDEventProcessor() {
+            @Override
+            public String getName() {
+                return "Collector";
+            }
+
+            @Override
+            public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+                if (event instanceof MapUpdateEvent update) {
+                    emittedUpdates.add(update);
+                }
+                return List.of(event);
+            }
+        };
+
+        pipeline
+            .then(processor)
+            .then(collector);
+
+        RoomInfo roomInfo = new RoomInfo();
+        roomInfo.setNum(1001001);
+        roomInfo.setName("Garden Path");
+        roomInfo.setZone("cottage_zone");
+        roomInfo.setMap(tempMmp.toUri().toString());
+
+        pipeline.fireReceive(new GMCPCommandEvent(null, roomInfo));
+
+        // Initial RoomInfo MapUpdateEvent should be emitted
+        assertFalse(emittedUpdates.isEmpty());
+
+        // Wait brief moment for file async processing
+        Thread.sleep(50);
+
+        MapGraph graph = processor.getWorldMap().getZoneGraph("cottage_zone");
+        assertNotNull(graph);
+        assertEquals(2, graph.size());
+
+        RoomNode porch = graph.getRoom("1001002");
+        assertNotNull(porch);
+        assertEquals("Cottage Porch", porch.getName());
+        assertEquals(new Coord3D(5, 4, 0), porch.getCoord());
+        assertEquals("indoor", porch.getTerrain());
+
+        java.nio.file.Files.deleteIfExists(tempMmp);
+    }
 }

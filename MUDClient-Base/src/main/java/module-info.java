@@ -5,8 +5,12 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.gmcp;
 	exports org.prelle.realmrunner.mapper;
 	exports org.prelle.realmrunner.mapper.graph;
+	exports org.prelle.realmrunner.mapper.mmp;
+
+	opens org.prelle.realmrunner.mapper.mmp to simple.persist;
 
 	requires org.prelle.gmcp;
+	requires simple.persist;
 	requires transitive org.prelle.libansi;
 	requires transitive org.prelle.libterminal;
 	requires transitive org.prelle.telnet;
