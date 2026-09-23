@@ -465,7 +465,13 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		if (event instanceof ANSIEvent) {
+		if (event instanceof ANSIEvent ansi) {
+			if (ansi.getFragment() instanceof C0Fragment c0) {
+				if (c0.getCode()==C0Code.LF ) {					
+					// A \n has been received - send a \r before
+					toTerminal.writeToTerminal(new byte[] { (byte)C0Code.CR.code()});
+				}
+			}
 			toTerminal.writeToTerminal(event.asRawData());
 			return List.of();
 		} else if (event instanceof BinaryDataEvent binary) {
