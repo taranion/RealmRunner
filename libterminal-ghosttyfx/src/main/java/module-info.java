@@ -11,4 +11,5 @@ module org.prelle.jeditermfxterminal {
 	requires lombok;
 	requires org.prelle.mudevents;
 	requires org.prelle.telnet;
+	requires ghosttyfx.core;
 }

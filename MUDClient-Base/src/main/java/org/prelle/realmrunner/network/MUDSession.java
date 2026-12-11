@@ -273,9 +273,9 @@ public class MUDSession implements MUDEventProcessor {
 		logger.log(Level.INFO, "ENTER: setupGMCP");
 		gmcp = new GMCPHandler(CommunicationRole.CLIENT, "Realm Runner", "0.0.1");
 		// Exclude webview-managed packages from initial Telnet Core.Supports.Set
-		gmcp.setPackageFilter(pkg -> !pkg.getId().equalsIgnoreCase("mudstd.tilemap")
-				&& !pkg.getId().equalsIgnoreCase("beip.tilemap")
-				&& !pkg.getId().equalsIgnoreCase("nukefire.map"));
+//		gmcp.setPackageFilter(pkg -> !pkg.getId().equalsIgnoreCase("mudstd.tilemap")
+//				&& !pkg.getId().equalsIgnoreCase("beip.tilemap")
+//				&& !pkg.getId().equalsIgnoreCase("nukefire.map"));
 //		telnet.add(gmcp);
 	}
 	

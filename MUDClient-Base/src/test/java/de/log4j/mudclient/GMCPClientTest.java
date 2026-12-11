@@ -30,6 +30,13 @@ import org.prelle.mudevents.ResourceDefinition;
 import org.prelle.mudevents.ResourceDefinitionEvent;
 import org.prelle.mudevents.ResourceUpdateEvent;
 import org.prelle.mudevents.ansi.ANSILayer;
+import org.prelle.mudevents.game.ChannelDefinitionsEvent;
+import org.prelle.mudevents.game.ChannelMessageEvent;
+import org.prelle.mudevents.game.ChannelType;
+import org.prelle.mudevents.game.EntityListAddEvent;
+import org.prelle.mudevents.game.EntityListEvent;
+import org.prelle.mudevents.game.EntityListRemoveEvent;
+import org.prelle.mudevents.game.EntityListScope;
 import org.prelle.mudevents.telnet.MUDClientTelnet;
 import org.prelle.realmrunner.gmcp.GMCPClient;
 import org.prelle.realmrunner.network.MUDConnection;
@@ -186,6 +193,101 @@ public class GMCPClientTest implements TelnetConstants {
 		assertEquals(85, resources.get("hp").getCurrent());
 		assertEquals("Trefferpunkte", resources.get("hp").getName());
 		assertEquals("TP", resources.get("hp").getShortName());
+
+		// 6. Send comm.definitions subnegotiation
+		byte[] commDefsMsg = buildSubnegotiation(GMCPHandler.CODE, "comm.definitions [{\"chan\":\"ooc\",\"label\":\"Out of Character\",\"type\":\"ooc\",\"color\":\"#00ff00\",\"colorANSI\":2},{\"chan\":\"chat\",\"label\":\"Plaudern\",\"type\":\"ic\",\"color\":\"#00ffff\",\"colorANSI\":6}]");
+		pipeline.fireReceive(new BinaryDataEvent(commDefsMsg));
+
+		ChannelDefinitionsEvent chanDefsEvent = downstreamEvents.stream()
+			.filter(ChannelDefinitionsEvent.class::isInstance)
+			.map(ChannelDefinitionsEvent.class::cast)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(chanDefsEvent, "ChannelDefinitionsEvent should be produced downstream");
+		assertEquals(2, chanDefsEvent.channels().size());
+		assertEquals("ooc", chanDefsEvent.channels().get(0).id());
+		assertEquals("Out of Character", chanDefsEvent.channels().get(0).name());
+		assertEquals(ChannelType.OOC, chanDefsEvent.channels().get(0).type());
+		assertEquals("#00ff00", chanDefsEvent.channels().get(0).colorRGB());
+		assertEquals(2, chanDefsEvent.channels().get(0).colorANSI());
+
+		assertEquals("chat", chanDefsEvent.channels().get(1).id());
+		assertEquals("Plaudern", chanDefsEvent.channels().get(1).name());
+		assertEquals(ChannelType.IC, chanDefsEvent.channels().get(1).type());
+
+		// 7. Send comm.channel subnegotiation
+		byte[] commChanMsg = buildSubnegotiation(GMCPHandler.CODE, "comm.channel {\"chan\":\"ooc\",\"player\":\"Valares\",\"msg\":\"Hello everyone!\"}");
+		pipeline.fireReceive(new BinaryDataEvent(commChanMsg));
+
+		ChannelMessageEvent chanMsgEvent = downstreamEvents.stream()
+			.filter(ChannelMessageEvent.class::isInstance)
+			.map(ChannelMessageEvent.class::cast)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(chanMsgEvent, "ChannelMessageEvent should be produced downstream");
+		assertEquals("ooc", chanMsgEvent.channelId());
+		assertEquals("Valares", chanMsgEvent.sender());
+		assertEquals("Hello everyone!", chanMsgEvent.message());
+
+		// 8. Send mudstd.room.entities subnegotiation
+		byte[] roomEntitiesMsg = buildSubnegotiation(GMCPHandler.CODE, "mudstd.room.entities {\"data\":[{\"name\":\"Rusty\",\"icon_url\":\"http://test/rusty.png\",\"type\":\"mobile\",\"actions\":[{\"name\":\"Attack\",\"command\":\"attack rusty\",\"emoji\":\"⚔️\"}]}]}");
+		pipeline.fireReceive(new BinaryDataEvent(roomEntitiesMsg));
+
+		EntityListEvent roomEntEvent = downstreamEvents.stream()
+			.filter(EntityListEvent.class::isInstance)
+			.map(EntityListEvent.class::cast)
+			.filter(e -> e.scope() == EntityListScope.ROOM)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(roomEntEvent, "EntityListEvent for ROOM should be produced downstream");
+		assertEquals(1, roomEntEvent.entities().size());
+		assertEquals("Rusty", roomEntEvent.entities().get(0).name());
+		assertEquals("mobile", roomEntEvent.entities().get(0).type());
+		assertEquals(1, roomEntEvent.entities().get(0).actions().size());
+		assertEquals("Attack", roomEntEvent.entities().get(0).actions().get(0).name());
+
+		// 9. Send char.items.list subnegotiation
+		byte[] itemsListMsg = buildSubnegotiation(GMCPHandler.CODE, "char.items.list {\"location\":\"inv\",\"items\":[{\"id\":\"101\",\"name\":\"iron dagger\",\"icon_url\":\"http://test/dagger.png\",\"type\":\"item\",\"actions\":[{\"name\":\"Wield\",\"command\":\"wield dagger\"}]}]}");
+		pipeline.fireReceive(new BinaryDataEvent(itemsListMsg));
+
+		EntityListEvent invEntEvent = downstreamEvents.stream()
+			.filter(EntityListEvent.class::isInstance)
+			.map(EntityListEvent.class::cast)
+			.filter(e -> e.scope() == EntityListScope.INVENTORY)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(invEntEvent, "EntityListEvent for INVENTORY should be produced downstream");
+		assertEquals(1, invEntEvent.entities().size());
+		assertEquals("101", invEntEvent.entities().get(0).id());
+		assertEquals("iron dagger", invEntEvent.entities().get(0).name());
+
+		// 10. Send char.items.add subnegotiation
+		byte[] itemsAddMsg = buildSubnegotiation(GMCPHandler.CODE, "char.items.add {\"location\":\"inv\",\"item\":{\"id\":\"102\",\"name\":\"gold ring\",\"icon_url\":\"http://test/ring.png\",\"type\":\"item\"}}");
+		pipeline.fireReceive(new BinaryDataEvent(itemsAddMsg));
+
+		EntityListAddEvent invAddEvent = downstreamEvents.stream()
+			.filter(EntityListAddEvent.class::isInstance)
+			.map(EntityListAddEvent.class::cast)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(invAddEvent, "EntityListAddEvent should be produced downstream");
+		assertEquals(EntityListScope.INVENTORY, invAddEvent.scope());
+		assertEquals("102", invAddEvent.item().id());
+		assertEquals("gold ring", invAddEvent.item().name());
+
+		// 11. Send char.items.remove subnegotiation
+		byte[] itemsRemMsg = buildSubnegotiation(GMCPHandler.CODE, "char.items.remove {\"location\":\"inv\",\"item\":{\"id\":\"101\",\"name\":\"iron dagger\"}}");
+		pipeline.fireReceive(new BinaryDataEvent(itemsRemMsg));
+
+		EntityListRemoveEvent invRemEvent = downstreamEvents.stream()
+			.filter(EntityListRemoveEvent.class::isInstance)
+			.map(EntityListRemoveEvent.class::cast)
+			.findFirst()
+			.orElse(null);
+		assertNotNull(invRemEvent, "EntityListRemoveEvent should be produced downstream");
+		assertEquals(EntityListScope.INVENTORY, invRemEvent.scope());
+		assertEquals("101", invRemEvent.id());
+		assertEquals("iron dagger", invRemEvent.name());
 	}
 
 	@Test

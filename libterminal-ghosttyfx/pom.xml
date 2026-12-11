@@ -39,7 +39,7 @@
           <dependency>
             <groupId>io.github.vlaaad</groupId>
             <artifactId>ghosttyfx</artifactId>
-            <version>0.1.210</version>
+            <version>0.1.224</version>
         </dependency>
 		<dependency>
 			<groupId>org.openjfx</groupId>

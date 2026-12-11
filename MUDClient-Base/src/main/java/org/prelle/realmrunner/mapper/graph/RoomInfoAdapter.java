@@ -118,14 +118,25 @@ public class RoomInfoAdapter {
 			                }
 			            }
 			        }
+			        if (coord == null && roomInfo.getIdexits() != null) {
+			            for (Map.Entry<String, String> entry : roomInfo.getIdexits().entrySet()) {
+			                if (entry.getValue() != null && entry.getValue().equals(prevRoom.getId())) {
+			                    Direction dir = Direction.parse(entry.getKey());
+			                    if (dir != null && dir.opposite() != null && dir.opposite().getDelta() != null) {
+			                        coord = prevRoom.getCoord().plus(dir.opposite().getDelta());
+			                        break;
+			                    }
+			                }
+			            }
+			        }
 			        // C. Derive from pending user movement direction
 			        if (coord == null && pendingDirection != null && pendingDirection != Direction.OTHER && pendingDirection.getDelta() != null) {
 			            coord = prevRoom.getCoord().plus(pendingDirection.getDelta());
-			            if (prevRoom.getExit(pendingDirection) == null) {
+			            if (prevRoom.getExit(pendingDirection) == null || prevRoom.getExit(pendingDirection).isStub()) {
 			                prevRoom.addExit(new ExitLink(prevRoom.getId(), roomId, pendingDirection));
 			            }
 			            Direction opp = pendingDirection.opposite();
-			            if (opp != null && opp != Direction.OTHER && room.getExit(opp) == null) {
+			            if (opp != null && opp != Direction.OTHER && (room.getExit(opp) == null || room.getExit(opp).isStub())) {
 			                room.addExit(new ExitLink(roomId, prevRoom.getId(), opp));
 			            }
 			        }
@@ -153,13 +164,13 @@ public class RoomInfoAdapter {
 			        if (dir == null) continue;
 
 			        Integer targetVnum = exitEntry.getValue();
+			        String targetId = null;
 			        if (targetVnum != null && targetVnum != 0) {
 			            int tNum = targetVnum;
 			            int tw = tNum / 1000000;
 			            int tz = (tNum % 1000000) / 1000;
 			            int tr = tNum % 1000;
 			            String tSlashId = (tw > 0) ? (tw + "/" + tz + "/" + tr) : null;
-			            String targetId;
 			            if (tSlashId != null && graph.getRoom(tSlashId) != null) {
 			                targetId = tSlashId;
 			            } else if (graph.getRoom(String.valueOf(targetVnum)) != null) {
@@ -169,6 +180,14 @@ public class RoomInfoAdapter {
 			            } else {
 			                targetId = String.valueOf(targetVnum);
 			            }
+			        } else if (roomInfo.getIdexits() != null && roomInfo.getIdexits().get(exitEntry.getKey()) != null) {
+			            String rawId = roomInfo.getIdexits().get(exitEntry.getKey());
+			            if (rawId != null && !rawId.isBlank()) {
+			                targetId = rawId;
+			            }
+			        }
+
+			        if (targetId != null && !targetId.isBlank()) {
 			            ExitLink link = new ExitLink(roomId, targetId, dir);
 			            room.addExit(link);
 
@@ -200,7 +219,19 @@ public class RoomInfoAdapter {
 			                targetRoom.addExit(new ExitLink(targetId, roomId, opp));
 			            }
 			        } else {
-			            // Stub exit
+			            // Stub exit - only add if no exit link already exists
+			            if (room.getExit(dir) == null) {
+			                room.addExit(ExitLink.stub(roomId, dir));
+			            }
+			        }
+			    }
+			}
+
+			// Also ensure stub exits from directions list if not already registered
+			if (roomInfo.getDirections() != null) {
+			    for (String dirStr : roomInfo.getDirections()) {
+			        Direction dir = Direction.parse(dirStr);
+			        if (dir != null && room.getExit(dir) == null) {
 			            room.addExit(ExitLink.stub(roomId, dir));
 			        }
 			    }

@@ -312,4 +312,59 @@ public class MapGraphTest {
         assertEquals(graph.getRoom("35234"), graph.getRoomAt(new Coord3D(1, 0, 0)));
         assertEquals(graph.getRoom("35233"), graph.getRoomAt(new Coord3D(2, 0, 0)));
     }
+
+    @Test
+    void testRoomInfoAlphanumericWithDirectionsAndRelativeMovement() {
+        WorldMap worldMap = new WorldMap();
+
+        // 1. Ingest room with alphanumeric num, empty exits, and directions list
+        String json1 = "{\"num\":\"candlemaker_row_mid\",\"name\":\"Candlemaker Row (Middle)\",\"area\":\"Altstadt\",\"exits\":{},\"directions\":[\"east\",\"north\",\"south\",\"west\"]}";
+        RoomInfo room1 = (RoomInfo) org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", json1);
+        assertNotNull(room1);
+
+        MapGraph graph = RoomInfoAdapter.merge(worldMap, room1);
+        assertNotNull(graph);
+        assertEquals("Altstadt", worldMap.getCurrentZoneId());
+        assertEquals("candlemaker_row_mid", graph.getCurrentRoomId());
+
+        RoomNode node1 = graph.getRoom("candlemaker_row_mid");
+        assertNotNull(node1);
+        assertEquals("Candlemaker Row (Middle)", node1.getName());
+        assertEquals(new Coord3D(0, 0, 0), node1.getCoord());
+        assertTrue(node1.isCurrent());
+
+        // Stubs should exist for east, north, south, west
+        assertNotNull(node1.getExit(Direction.EAST));
+        assertTrue(node1.getExit(Direction.EAST).isStub());
+        assertNotNull(node1.getExit(Direction.NORTH));
+        assertTrue(node1.getExit(Direction.NORTH).isStub());
+        assertNotNull(node1.getExit(Direction.SOUTH));
+        assertTrue(node1.getExit(Direction.SOUTH).isStub());
+        assertNotNull(node1.getExit(Direction.WEST));
+        assertTrue(node1.getExit(Direction.WEST).isStub());
+
+        // 2. Step east with pendingDirection = Direction.EAST
+        String json2 = "{\"num\":\"candlemaker_row_east\",\"name\":\"Candlemaker Row (East)\",\"area\":\"Altstadt\",\"exits\":{},\"directions\":[\"west\"]}";
+        RoomInfo room2 = (RoomInfo) org.prelle.mud4j.gmcp.GMCPManager.decode("room.info", json2);
+        assertNotNull(room2);
+
+        RoomInfoAdapter.merge(graph, room2, Direction.EAST);
+        assertEquals("candlemaker_row_east", graph.getCurrentRoomId());
+
+        RoomNode node2 = graph.getRoom("candlemaker_row_east");
+        assertNotNull(node2);
+        assertEquals("Candlemaker Row (East)", node2.getName());
+        assertEquals(new Coord3D(1, 0, 0), node2.getCoord());
+        assertTrue(node2.isCurrent());
+        assertFalse(node1.isCurrent());
+
+        // The stub exit east from node1 should now be resolved to node2
+        assertFalse(node1.getExit(Direction.EAST).isStub());
+        assertEquals("candlemaker_row_east", node1.getExit(Direction.EAST).getToRoomId());
+
+        // The reverse exit west from node2 should point to node1
+        assertNotNull(node2.getExit(Direction.WEST));
+        assertFalse(node2.getExit(Direction.WEST).isStub());
+        assertEquals("candlemaker_row_mid", node2.getExit(Direction.WEST).getToRoomId());
+    }
 }
