@@ -84,11 +84,16 @@ public class TileMapViewTest {
                 assertEquals(2, fg.getId());
                 assertEquals("mobs", fg.getSet().getId());
 
+            } catch (Throwable t) {
+                FxTestUtil.record(t);
+
             } finally {
                 latch.countDown();
             }
         });
 
         assertTrue(latch.await(5, TimeUnit.SECONDS));
+
+        FxTestUtil.rethrow();
     }
 }

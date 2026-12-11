@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.prelle.ghostty.GhosttyTerminalView;
@@ -24,6 +23,11 @@ import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsAdd;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsList;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsPackage.LocationType;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsRemove;
+import org.prelle.mud4j.gmcp.CharItems.CharItemsUpdate;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
 import org.prelle.mud4j.gmcp.mudstandards.frame.FrameClose;
 import org.prelle.mud4j.gmcp.mudstandards.frame.FrameOpen;
@@ -33,18 +37,25 @@ import org.prelle.mud4j.gmcp.tilemap.TilemapUpdate;
 import org.prelle.mud4j.gmcp.tilemap.Tilesets;
 import org.prelle.mud4j.gmcp.webview.WebviewClose;
 import org.prelle.mud4j.gmcp.webview.WebviewOpen;
+import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudclient.jfx.frame.FrameManager;
 import org.prelle.mudclient.jfx.frame.MUDDockPane;
-import org.prelle.realmrunner.mapper.MapUpdateEvent;
-import org.prelle.realmrunner.mapper.graph.MapGraph;
-import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.Resource;
 import org.prelle.mudevents.ResourceDefinition;
 import org.prelle.mudevents.ResourceDefinitionEvent;
 import org.prelle.mudevents.ResourceUpdateEvent;
 import org.prelle.mudevents.ansi.ANSIEvent;
+import org.prelle.mudevents.game.ChannelDefinition;
+import org.prelle.mudevents.game.ChannelDefinitionsEvent;
+import org.prelle.mudevents.game.ChannelMessageEvent;
+import org.prelle.mudevents.game.EntityListAddEvent;
+import org.prelle.mudevents.game.EntityListEvent;
+import org.prelle.mudevents.game.EntityListRemoveEvent;
+import org.prelle.mudevents.game.EntityListScope;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
+import org.prelle.realmrunner.mapper.MapUpdateEvent;
+import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.realmrunner.network.ConnectionLostEvent;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
@@ -57,26 +68,19 @@ import com.graphicmud.symbol.SymbolManager;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
-import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.geometry.Side;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TabPane.TabClosingPolicy;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 /**
@@ -110,6 +114,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private MapView mapView;
 	private TileMapView tileMapView;
 	private RoomEntitiesView roomEntitiesView;
+	private ActiveEffectsView activeEffectsView;
+	private EntitiesView inventoryView;
+	private TabPane rightTabs;
+	private Tab tabInventory;
 	private VBox mapLayout;
 	private HBox layout;
 	
@@ -208,6 +216,17 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
                 tileMapView.requestTilemap();
             }
         });
+
+        activeEffectsView = new ActiveEffectsView();
+
+        inventoryView = new EntitiesView();
+        inventoryView.setEmptyPlaceholderText("Inventory is empty.");
+
+        rightTabs = new TabPane();
+        rightTabs.getStyleClass().addAll("right-tabs", "dense");
+        rightTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
+        tabInventory = new Tab("Inventory", inventoryView);
+        rightTabs.getTabs().add(tabInventory);
 	}
 	
 	//-------------------------------------------------------------------
@@ -229,7 +248,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Right column
 		// Top should be the active effects on the player
 		// Below should be another tab with inventory and quests.
-		VBox bxRight = new VBox();
+		VBox bxRight = new VBox(5, activeEffectsView, rightTabs);
+		activeEffectsView.setMinHeight(352);
+		bxRight.setMinWidth(352);
+		bxRight.setPrefWidth(352);
+		VBox.setVgrow(activeEffectsView, Priority.NEVER);
+		VBox.setVgrow(rightTabs, Priority.ALWAYS);
 
 		// Center area (Channel tabs, internal MUDDockPane with frames around console, gauges, tfInput)
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
@@ -345,6 +369,14 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 				}
 			});
 		}
+
+		if (inventoryView != null) {
+			inventoryView.setCommandSender(text -> {
+				if (session != null) {
+					session.sendUserInput(text);
+				}
+			});
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -397,6 +429,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 					mapEvent.isZoneChanged());
 			onMapUpdate(mapEvent);
 			return List.of();
+		} else if (event instanceof ChannelDefinitionsEvent chanDefs) {
+			onChannelDefinitions(chanDefs);
+			return List.of();
+		} else if (event instanceof ChannelMessageEvent chanMsg) {
+			onChannelMessage(chanMsg);
+			return List.of();
 		} else if (event instanceof ResourceDefinitionEvent resDefEvent) {
 			onResourceDefinitions(resDefEvent);
 			return List.of();
@@ -415,6 +453,15 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		} else if (event instanceof FrameClose frameClose) {
 //			onFrameClose(frameClose);
 			return List.of();
+		} else if (event instanceof EntityListEvent entityListEv) {
+			onEntityList(entityListEv);
+			return List.of();
+		} else if (event instanceof EntityListAddEvent entityAddEv) {
+			onEntityListAdd(entityAddEv);
+			return List.of();
+		} else if (event instanceof EntityListRemoveEvent entityRemEv) {
+			onEntityListRemove(entityRemEv);
+			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
 			return List.of();
@@ -431,7 +478,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	 * @param gmcpCommand
 	 */
 	private void processGMCP(GMCPCommand gmcpCommand) {
-		logger.log(Level.INFO, "process GMCP command: {0}", gmcpCommand.getName());
+		logger.log(Level.INFO, "process GMCP command: {0}", gmcpCommand.getCommandName());
 		switch (gmcpCommand) {
 		case Vitals vitals -> onGmcpVitals(vitals);
 		case MaxStats maxStats -> onGmcpMaxStats(maxStats);
@@ -453,12 +500,34 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		case GMCPRoomEntities entities -> {
 			if (roomEntitiesView != null) roomEntitiesView.handleEntities(entities);
 		}
+		case CharItemsList itemsList -> {
+			if (itemsList.getLocation() == null || itemsList.getLocation() == LocationType.INVENTORY) {
+				if (inventoryView != null) inventoryView.handleCharItemsList(itemsList);
+			}
+		}
+		case CharItemsAdd itemsAdd -> {
+			if (itemsAdd.getLocation() == null || itemsAdd.getLocation() == LocationType.INVENTORY) {
+				if (inventoryView != null) inventoryView.handleCharItemsAdd(itemsAdd);
+			}
+		}
+		case CharItemsRemove itemsRemove -> {
+			if (itemsRemove.getLocation() == null || itemsRemove.getLocation() == LocationType.INVENTORY) {
+				if (inventoryView != null) inventoryView.handleCharItemsRemove(itemsRemove);
+			}
+		}
+		case CharItemsUpdate itemsUpdate -> {
+			if (itemsUpdate.getLocation() == null || itemsUpdate.getLocation() == LocationType.INVENTORY) {
+				if (inventoryView != null) inventoryView.handleCharItemsUpdate(itemsUpdate);
+			}
+		}
 		default -> {
-			if (roomEntitiesView != null && gmcpCommand.getName() != null && gmcpCommand.getName().equalsIgnoreCase("mudstd.room.entities")) {
+			if (roomEntitiesView != null && gmcpCommand.getCommandName() != null && gmcpCommand.getCommandName().equalsIgnoreCase("mudstd.room.entities")) {
 				roomEntitiesView.handleEntitiesJson(gmcpCommand.getPayload());
-			} else if (tileMapView != null && gmcpCommand.getName() != null && gmcpCommand.getName().startsWith("mudstd.tilemap.")) {
+			} else if (inventoryView != null && gmcpCommand.getCommandName() != null && gmcpCommand.getCommandName().startsWith("char.items.")) {
+				inventoryView.handleGMCP(gmcpCommand.getCommandName(), gmcpCommand.getPayload());
+			} else if (tileMapView != null && gmcpCommand.getCommandName() != null && gmcpCommand.getCommandName().startsWith("mudstd.tilemap.")) {
 				ensureTilemapTabVisible();
-				String subName = gmcpCommand.getName().substring("mudstd.tilemap.".length());
+				String subName = gmcpCommand.getCommandName().substring("mudstd.tilemap.".length());
 				if ("tilesets".equalsIgnoreCase(subName)) {
 					tileMapView.handleTilesetsJson(gmcpCommand.getPayload());
 				} else if ("info".equalsIgnoreCase(subName)) {
@@ -471,7 +540,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		}
 
 		if (frameManager != null) {
-			String pkg = gmcpCommand.getName();
+			String pkg = gmcpCommand.getCommandName();
 			String json = gmcpCommand.getPayload();
 			if (json == null) {
 				try {
@@ -760,12 +829,37 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	}
 
 	//-------------------------------------------------------------------
-	private void onCommChannel(AardwolfChannel comm) {
-		if (comm == null || comm.getChan() == null) {
+	private void onChannelDefinitions(ChannelDefinitionsEvent event) {
+		if (event == null || event.channels() == null) {
 			return;
 		}
-		String channelId = comm.getChan();
-		String msg = comm.getMsg();
+		Platform.runLater(() -> {
+			for (ChannelDefinition def : event.channels()) {
+				ChannelTab targetTab = null;
+				for (Tab tab : channelTabs.getTabs()) {
+					if (tab instanceof ChannelTab cTab && def.id().equalsIgnoreCase(cTab.getChannelId())) {
+						targetTab = cTab;
+						break;
+					}
+				}
+
+				if (targetTab == null) {
+					targetTab = new ChannelTab(def);
+					channelTabs.getTabs().add(targetTab);
+				} else {
+					targetTab.updateDefinition(def);
+				}
+			}
+		});
+	}
+
+	//-------------------------------------------------------------------
+	private void onChannelMessage(ChannelMessageEvent event) {
+		if (event == null || event.channelId() == null) {
+			return;
+		}
+		String channelId = event.channelId();
+		String msg = event.message();
 		if (msg == null) {
 			return;
 		}
@@ -789,6 +883,71 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 			targetTab.appendMessage(msg, strip);
 		});
+	}
+
+	//-------------------------------------------------------------------
+	private void onCommChannel(AardwolfChannel comm) {
+		if (comm == null || comm.getChan() == null) {
+			return;
+		}
+		onChannelMessage(new ChannelMessageEvent(comm.getChan(), comm.getPlayer(), comm.getMsg()));
+	}
+
+	//-------------------------------------------------------------------
+	private void onEntityList(EntityListEvent event) {
+		logger.log(Level.DEBUG, "onEntityList: scope={0}, count={1}", event.scope(), event.entities().size());
+		if (event.scope() == EntityListScope.ROOM) {
+			if (roomEntitiesView != null) {
+				roomEntitiesView.handleEntityList(event);
+			}
+		} else if (event.scope() == EntityListScope.INVENTORY) {
+			if (inventoryView != null) {
+				inventoryView.handleEntityList(event);
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onEntityListAdd(EntityListAddEvent event) {
+		logger.log(Level.DEBUG, "onEntityListAdd: scope={0}, item={1}", event.scope(), event.item());
+		if (event.scope() == EntityListScope.ROOM) {
+			if (roomEntitiesView != null) {
+				roomEntitiesView.handleEntityAdd(event);
+			}
+		} else if (event.scope() == EntityListScope.INVENTORY) {
+			if (inventoryView != null) {
+				inventoryView.handleEntityAdd(event);
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onEntityListRemove(EntityListRemoveEvent event) {
+		logger.log(Level.DEBUG, "onEntityListRemove: scope={0}, id={1}, name={2}", event.scope(), event.id(), event.name());
+		if (event.scope() == EntityListScope.ROOM) {
+			if (roomEntitiesView != null) {
+				roomEntitiesView.handleEntityRemove(event);
+			}
+		} else if (event.scope() == EntityListScope.INVENTORY) {
+			if (inventoryView != null) {
+				inventoryView.handleEntityRemove(event);
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public ActiveEffectsView getActiveEffectsView() {
+		return activeEffectsView;
+	}
+
+	//-------------------------------------------------------------------
+	public EntitiesView getInventoryView() {
+		return inventoryView;
+	}
+
+	//-------------------------------------------------------------------
+	public RoomEntitiesView getRoomEntitiesView() {
+		return roomEntitiesView;
 	}
 
 	//-------------------------------------------------------------------

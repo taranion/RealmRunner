@@ -11,10 +11,6 @@ import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities;
-import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities.ActionColor;
-import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities.EntityAction;
-import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities.EntityType;
-import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities.TransmittedEntity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,12 +41,12 @@ public class RoomEntitiesViewTest {
                 RoomEntitiesView view = new RoomEntitiesView();
                 view.setCommandSender(clickedCommand::set);
 
-                String sampleJson = "{\"data\":["
+                String sampleJson = "["
                         + "{\"name\":\"Rusty\",\"icon_url\":\"http://eden-test.rpgframework.de:4080/symbolicon/mobs_6.png\",\"type\":\"mobile\",\"actions\":[{\"name\":\"Attack\",\"command\":\"Attack rusty\",\"emoji\":\"⚔️\"},{\"name\":\"Examine\",\"command\":\"examine rusty\",\"emoji\":\"👁️\"}]},"
                         + "{\"name\":\"an old bowl\",\"icon_url\":\"http://eden-test.rpgframework.de:4080/symbolicon/assets_42.png\",\"type\":\"item\",\"actions\":[{\"name\":\"Examine\",\"command\":\"examine bowl\",\"emoji\":\"👁️\"}]},"
                         + "{\"name\":\"a wooden bucket\",\"icon_url\":\"http://eden-test.rpgframework.de:4080/symbolicon/assets_47.png\",\"type\":\"item\",\"actions\":[{\"name\":\"Examine\",\"command\":\"examine bucket\",\"emoji\":\"👁️\"}]},"
                         + "{\"name\":\"a well\",\"icon_url\":\"http://eden-test.rpgframework.de:4080/symbolicon/assets_30.png\",\"type\":\"item\",\"actions\":[{\"name\":\"Examine\",\"command\":\"examine well\",\"emoji\":\"👁️\"}]}"
-                        + "]}";
+                        + "]";
 
                 view.handleEntitiesJson(sampleJson);
 
@@ -82,11 +78,16 @@ public class RoomEntitiesViewTest {
                 Label placeholder = (Label) entityList.getChildren().get(0);
                 assertEquals("Nothing of interest here.", placeholder.getText());
 
+            } catch (Throwable t) {
+                FxTestUtil.record(t);
+
             } finally {
                 latch.countDown();
             }
         });
 
         assertTrue(latch.await(5, TimeUnit.SECONDS));
+
+        FxTestUtil.rethrow();
     }
 }

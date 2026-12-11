@@ -4,8 +4,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 
 import org.prelle.ghostty.GhosttyTerminalView;
+import org.prelle.mudevents.game.ChannelDefinition;
+import org.prelle.mudevents.game.ChannelType;
 
 import javafx.scene.control.Tab;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
 
 /**
  * Tab dedicated to displaying messages of a specific GMCP communication channel.
@@ -20,10 +24,17 @@ public class ChannelTab extends Tab {
 
 	private final String channelId;
 	private final GhosttyTerminalView terminal;
+	private ChannelType type;
 
 	//-------------------------------------------------------------------
 	public ChannelTab(String channelId) {
 		this(channelId, channelId);
+	}
+
+	//-------------------------------------------------------------------
+	public ChannelTab(ChannelDefinition def) {
+		this(def.id(), def.name());
+		updateDefinition(def);
 	}
 
 	//-------------------------------------------------------------------
@@ -35,6 +46,34 @@ public class ChannelTab extends Tab {
 
 		setContent(terminal.getPane());
 		getStyleClass().addAll("channel-tab", "dense");
+	}
+
+	//-------------------------------------------------------------------
+	public void updateDefinition(ChannelDefinition def) {
+		if (def == null) {
+			return;
+		}
+		this.type = def.type();
+		if (def.name() != null && !def.name().isBlank()) {
+			setText(def.name());
+		}
+		if (def.colorRGB() != null && !def.colorRGB().isBlank()) {
+			try {
+				String hex = def.colorRGB().startsWith("#") ? def.colorRGB() : "#" + def.colorRGB();
+				Circle dot = new Circle(4, Color.web(hex));
+				setGraphic(dot);
+			} catch (Exception ignored) {
+			}
+		}
+		if (def.type() != null) {
+			getStyleClass().removeAll("channel-type-system", "channel-type-ooc", "channel-type-ic");
+			getStyleClass().add("channel-type-" + def.type().name().toLowerCase());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public ChannelType getType() {
+		return type;
 	}
 
 	//-------------------------------------------------------------------

@@ -45,11 +45,13 @@
     -fx-background-color: -color-bg-subtle-hover;
 }
 
-/* Room Entities Component */
+/* Entities Component (Room and Inventory) */
+.entities-view,
 .room-entities-view {
     -fx-background-color: transparent;
 }
 
+.entities-title,
 .room-entities-title {
     -fx-font-size: 14px;
     -fx-font-weight: bold;
@@ -58,6 +60,7 @@
     -fx-alignment: center;
 }
 
+.entities-scroll,
 .room-entities-scroll {
     -fx-background-color: transparent;
     -fx-background: transparent;
@@ -65,14 +68,17 @@
     -fx-padding: 0;
 }
 
+.entities-scroll > .viewport,
 .room-entities-scroll > .viewport {
     -fx-background-color: transparent;
 }
 
+.entities-list,
 .room-entities-list {
     -fx-background-color: transparent;
 }
 
+.entity-placeholder,
 .room-entity-placeholder {
     -fx-text-fill: -color-fg-muted;
     -fx-font-style: italic;
@@ -80,6 +86,7 @@
     -fx-padding: 8px 6px;
 }
 
+.entity-card,
 .room-entity-card {
     -fx-background-color: -color-bg-subtle;
     -fx-border-color: -color-border-subtle;
@@ -89,10 +96,12 @@
     -fx-padding: 6px;
 }
 
+.entity-card:hover,
 .room-entity-card:hover {
     -fx-background-color: -color-bg-subtle-hover;
 }
 
+.entity-icon-box,
 .room-entity-icon-box {
     -fx-min-width: 32px;
     -fx-min-height: 32px;
@@ -108,19 +117,57 @@
     -fx-alignment: center;
 }
 
+.entity-icon-fallback,
 .room-entity-icon-fallback {
     -fx-font-size: 18px;
 }
 
+.entity-name,
 .room-entity-name {
     -fx-font-weight: bold;
     -fx-font-size: 12px;
     -fx-text-fill: -color-fg-default;
 }
 
+.entity-action-btn,
 .room-entity-action-btn {
     -fx-cursor: hand;
     -fx-font-size: 11px;
     -fx-padding: 2px 7px;
+}
+
+/* Active Effects Component */
+.active-effects-view {
+    -fx-background-color: transparent;
+}
+
+.active-effects-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+    -fx-padding: 6px 6px 4px 6px;
+    -fx-alignment: center;
+}
+
+.active-effects-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.active-effects-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+.active-effects-list {
+    -fx-background-color: transparent;
+}
+
+.active-effects-placeholder {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-style: italic;
+    -fx-font-size: 12px;
+    -fx-padding: 8px 6px;
 }
 

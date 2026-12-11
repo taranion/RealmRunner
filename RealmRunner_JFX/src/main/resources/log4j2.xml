@@ -16,6 +16,7 @@
     	<Logger name="jdk" level="warn"/>
     	<Logger name="java" level="INFO"/>
     	<Logger name="javafx" level="INFO"/>
+        <Logger name="gmcp"   level="INFO"/>
     	<Logger name="telnet" level="INFO"/>
     	<Logger name="telnet.lvl1.in" level="WARN"/>
         <Logger name="telnet.lvl1.out" level="DEBUG"/>

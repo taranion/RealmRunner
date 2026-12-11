@@ -68,6 +68,48 @@ public class TileMapView extends StackPane {
     private BiConsumer<String, String> gmcpSender;
 
     //-------------------------------------------------------------------
+    public TileMapView(DefaultSymbolManager symMan) {
+        getStyleClass().add("tilemap-view");
+        setMinSize(352, 352);
+        setPrefSize(352, 352);
+
+        cacheDir = Path.of(System.getProperty("user.home"), ".realmrunner", "cache", "symbols");
+        try {
+            Files.createDirectories(cacheDir);
+        } catch (IOException e) {
+            logger.log(Level.ERROR, "Failed to create symbols cache directory", e);
+        }
+
+        httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+
+        graphicLoader = new JavaFXTileGraphicLoader();
+        graphicLoader.setSymbolDir(cacheDir);
+        symbolManager = symMan;
+
+        canvas = new Canvas(352, 352);
+        getChildren().add(canvas);
+
+        widthProperty().addListener((obs, o, n) -> {
+            if (n.doubleValue() > 0) {
+                canvas.setWidth(n.doubleValue());
+                drawMap();
+            }
+        });
+        heightProperty().addListener((obs, o, n) -> {
+            if (n.doubleValue() > 0) {
+                canvas.setHeight(n.doubleValue());
+                drawMap();
+            }
+        });
+
+        // Initial draw
+        Platform.runLater(this::drawMap);
+    }
+
+    //-------------------------------------------------------------------
     public TileMapView() {
         getStyleClass().add("tilemap-view");
         setMinSize(352, 352);
@@ -210,7 +252,7 @@ public class TileMapView extends StackPane {
 
         graphicLoader.loadSymbolImages(set);
         symbolManager.registerSymbolSet(set);
-        logger.log(Level.INFO, "Registered tileset '{0}' with {1} symbols ({2}x{3} tiles)", key, totalTiles, cols, rows);
+        logger.log(Level.INFO, "Registered tileset ''{0}'' with {1} symbols ({2}x{3} tiles)", key, totalTiles, cols, rows);
     }
 
     //-------------------------------------------------------------------
@@ -296,7 +338,7 @@ public class TileMapView extends StackPane {
         if (data == null || data.length == 0) return;
         this.lastData = data;
         if (symbolMapping == null) {
-            logger.log(Level.DEBUG, "updateMapData received but symbolMapping is not ready yet, stored for replay");
+            logger.log(Level.WARNING, "updateMapData received but symbolMapping is not ready yet, stored for replay");
             return;
         }
 

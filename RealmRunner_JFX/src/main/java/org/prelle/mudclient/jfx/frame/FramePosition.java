@@ -10,7 +10,9 @@ public enum FramePosition {
     LEFT,
     RIGHT,
     FLOATING,
-    EXTERNAL;
+    EXTERNAL,
+    /** Not a split, but an additional tab in the parent frame */
+    TAB;
 
     public static FramePosition fromString(String str) {
         if (str == null) return RIGHT;
@@ -20,6 +22,7 @@ public enum FramePosition {
             case "left", "west" -> LEFT;
             case "right", "east" -> RIGHT;
             case "float", "floating", "overlay" -> FLOATING;
+            case "tab", "tabbed" -> TAB;
             case "window", "external", "stage", "separate", "_blank" -> EXTERNAL;
             default -> RIGHT;
         };

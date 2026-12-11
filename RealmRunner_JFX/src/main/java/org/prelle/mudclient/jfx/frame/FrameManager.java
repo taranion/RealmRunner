@@ -26,7 +26,9 @@ import java.util.function.Consumer;
 /**
  * Controller and lifecycle manager for MUD frames.
  * Supports:
- * - mudstd.frame specification (docking, recursive child splitting, floating, external)
+ * - mudstd.frame specification (docking, recursive child splitting, tabs, floating, external)
+ * <p>
+ * Docked frames without parent split the remaining terminal area in the order they are opened.
  * - BeipMU WebView GMCP (WebviewOpen / WebviewClose)
  * - MXP Frames
  */
@@ -273,7 +275,7 @@ public class FrameManager {
             }
 
             switch (frame.getPosition()) {
-                case TOP, BOTTOM, LEFT, RIGHT -> {
+                case TOP, BOTTOM, LEFT, RIGHT, TAB -> {
                     dockPane.addDockFrame(frame.getPosition(), frame);
                 }
                 case FLOATING -> {
