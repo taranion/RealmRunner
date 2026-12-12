@@ -174,7 +174,7 @@ public class ResourceBar extends HBox {
 
         // Blocked: hatched diagonal stripes
         trackPane.blockedFill.setStyle(String.format(
-                "-fx-background-color: repeating-linear-gradient(from 0px 0px to 8px 8px, reflect, rgba(%d, %d, %d, 0.75) 0%%, rgba(%d, %d, %d, 0.75) 35%%, rgba(30, 30, 30, 0.85) 35%%, rgba(30, 30, 30, 0.85) 50%%); -fx-background-radius: 2;",
+                "-fx-background-color: linear-gradient(from 0px 0px to 4px 4px, repeat, rgba(%d, %d, %d, 0.75) 0%%, rgba(%d, %d, %d, 0.75) 70%%, rgba(30, 30, 30, 0.85) 70%%, rgba(30, 30, 30, 0.85) 100%%); -fx-background-radius: 2;",
                 r, g, b, r, g, b
         ));
     }

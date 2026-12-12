@@ -727,14 +727,17 @@ public class MapView extends StackPane {
             gc.fillText("▼", x + size - 8 * z, y + size - 2 * z);
         }
 
-        // Room name / Vnum label when zoomed in
+        // Room name label when zoomed in.
+        // Rooms without a known name (e.g. unvisited neighbours) are shown as "?" -
+        // their ID is only an internal key (may be a vnum or a string like
+        // "frame:counting_room") and is shown in the hover info instead.
         if (z >= 0.75) {
             gc.setFill(dark ? Color.web("#dcdfe4") : Color.web("#1f2328"));
             gc.setFont(Font.font("SansSerif", Math.max(8.0, 9.0 * z)));
             gc.setTextAlign(TextAlignment.CENTER);
             String label = (room.getName() != null && !room.getName().isBlank())
                     ? room.getName()
-                    : room.getId();
+                    : "?";
             if (isExternalZone && room.getZone() != null) {
                 label = "[" + room.getZone() + "] " + label;
             }

@@ -5,6 +5,7 @@ import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Room.RoomInfo;
+import org.prelle.mud4j.gmcp.Room.RoomMap;
 import org.prelle.mud4j.gmcp.nukefire.NukeFireMapLocal;
 import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.MUDEventProcessor;
@@ -46,6 +48,7 @@ import org.prelle.realmrunner.mapper.graph.Direction;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomInfoAdapter;
+import org.prelle.realmrunner.mapper.graph.RoomMapAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomNode;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.realmrunner.mapper.mmp.MMPMapAdapter;
@@ -85,6 +88,13 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
     private final MsdpRoomDraft msdpDraft = new MsdpRoomDraft();
+    /**
+     * Set once the server sent GMCP Room.Info in this session. GMCP room data is
+     * richer (area, exit targets), so MSDP room variables are ignored from then on -
+     * otherwise the delayed MSDP flush would overwrite the GMCP room (e.g. with a
+     * "default" zone and no exits).
+     */
+    private volatile boolean gmcpRoomInfoReceived = false;
     private final ScheduledExecutorService debounceScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "MUDMapper-MSDP-Debounce");
         t.setDaemon(true);
@@ -205,6 +215,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         lastZoneId = null;
         lastRoomId = null;
         pendingDirection = null;
+        gmcpRoomInfoReceived = false;
         subscribedMSDPVariables.clear();
         loadedMapUrls.clear();
         pendingMapUrls.clear();
@@ -315,6 +326,11 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         if (!msdpDraft.hasData()) {
             return null;
         }
+        if (gmcpRoomInfoReceived) {
+            logger.log(Level.DEBUG, "Ignoring MSDP room data (vnum={0}) - GMCP Room.Info is preferred", msdpDraft.vnum);
+            msdpDraft.clear();
+            return null;
+        }
         RoomInfo info = msdpDraft.toRoomInfo();
         msdpDraft.clear();
         if (info == null) {
@@ -331,6 +347,12 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             if (info.getZone() == null) {
                 info.setZone(lastZoneId);
             }
+        }
+
+        // MSDP often lacks the area - stay in the current zone instead of switching to "default"
+        if ((info.getZone() == null || info.getZone().isBlank()) && lastZoneId != null) {
+            info.setZone(lastZoneId);
+            info.setArea(lastZoneId);
         }
 
         logger.log(Level.INFO, "Flushing MSDP Room Draft: num={0}, name={1}, zone={2}, exits={3}",
@@ -401,9 +423,19 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     }
 
     //-------------------------------------------------------------------
-    private boolean updateMsdpRoomDraft(Map<String, Object> data) {
-        if (data == null || data.isEmpty()) {
+    private boolean updateMsdpRoomDraft(Map<String, Object> rawData) {
+        if (rawData == null || rawData.isEmpty()) {
             return false;
+        }
+        // Some MUDs send all room data as one table: ROOM { VNUM, NAME, AREA, TERRAIN, EXITS, ... }
+        // Merge its entries so they are found like the flat ROOM_xxx variables.
+        Map<String, Object> data = new LinkedHashMap<>(rawData);
+        if (findValue(rawData, "ROOM") instanceof Map<?, ?> roomTable) {
+            for (Map.Entry<?, ?> e : roomTable.entrySet()) {
+                if (e.getKey() != null) {
+                    data.putIfAbsent(e.getKey().toString(), e.getValue());
+                }
+            }
         }
         boolean modified = false;
 
@@ -432,7 +464,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         }
 
         // TERRAIN
-        Object terrainVal = findValue(data, "ROOM_TERRAIN", "TERRAIN");
+        Object terrainVal = findValue(data, "ROOM_TERRAIN", "TERRAIN", "ROOM_ENVIRONMENT", "ENVIRONMENT", "ROOM_SECTOR", "SECTOR");
         if (terrainVal != null && !terrainVal.toString().isBlank()) {
             msdpDraft.terrain = terrainVal.toString().trim();
             msdpDraft.dirty = true;
@@ -447,20 +479,24 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             modified = true;
         }
 
-        // Check if data contains direction keys directly (e.g. from flattened ROOM table: n=3007, s=3014, etc.)
-        for (Map.Entry<String, Object> entry : data.entrySet()) {
+        // Check if data contains direction keys directly (e.g. from servers sending flattened exits: n=3007, s=3014, etc.)
+        for (Map.Entry<String, Object> entry : rawData.entrySet()) {
             String key = entry.getKey();
             if (key == null) continue;
             Direction dir = Direction.parse(key.trim());
             if (dir != null && dir != Direction.OTHER) {
                 Object val = entry.getValue();
-                if (val != null && !val.toString().isBlank()) {
+                if (val != null && !(val instanceof Map) && !(val instanceof List) && !val.toString().isBlank()) {
+                    int targetVnum = 0;
                     try {
-                        int targetVnum = Integer.parseInt(val.toString().trim());
-                        msdpDraft.exits.put(key.trim().toLowerCase(), targetVnum);
-                        msdpDraft.dirty = true;
-                        modified = true;
-                    } catch (NumberFormatException ignored) {}
+                        targetVnum = Integer.parseInt(val.toString().trim());
+                    } catch (NumberFormatException e) {
+                        // Not a room number, but e.g. a door state ("O" = open, "C" = closed):
+                        // the exit exists, its target is unknown
+                    }
+                    msdpDraft.exits.put(key.trim().toLowerCase(), targetVnum);
+                    msdpDraft.dirty = true;
+                    modified = true;
                 }
             }
         }
@@ -483,16 +519,16 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     //-------------------------------------------------------------------
     private void parseExits(Object exitsObj, Map<String, Integer> targetMap) {
         if (exitsObj instanceof Map<?, ?> map) {
+            // Table: direction -> target. The target may be a room number, a door state
+            // ("O"/"C" - target unknown) or a nested table like { VNUM: 3007, DOOR: "closed" }
             for (Map.Entry<?, ?> e : map.entrySet()) {
                 if (e.getKey() != null) {
                     String dir = e.getKey().toString().trim();
-                    int target = 0;
-                    if (e.getValue() != null) {
-                        try {
-                            target = Integer.parseInt(e.getValue().toString().trim());
-                        } catch (NumberFormatException ignored) {}
+                    Object val = e.getValue();
+                    if (val instanceof Map<?, ?> exitTable) {
+                        val = findValue(toStringMap(exitTable), "VNUM", "ROOM_VNUM", "TO", "TARGET", "ID", "ROOM");
                     }
-                    targetMap.put(dir, target);
+                    targetMap.put(dir, parseVnum(val));
                 }
             }
         } else if (exitsObj instanceof List<?> list) {
@@ -504,6 +540,30 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         } else if (exitsObj instanceof String str) {
             parseExitString(str, targetMap);
         }
+    }
+
+    //-------------------------------------------------------------------
+    /** @return Room number, or 0 if the value is not numeric (e.g. a door state) */
+    private static int parseVnum(Object val) {
+        if (val == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(val.toString().trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private static Map<String, Object> toStringMap(Map<?, ?> map) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            if (e.getKey() != null) {
+                result.put(e.getKey().toString(), e.getValue());
+            }
+        }
+        return result;
     }
 
     //-------------------------------------------------------------------
@@ -576,9 +636,27 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         if (cmd instanceof NukeFireMapLocal localMap) {
             return handleNukeFireMap(localMap);
         } else if (cmd instanceof RoomInfo roomInfo) {
+            gmcpRoomInfoReceived = true;
             return handleRoomInfo(roomInfo);
+        } else if (cmd instanceof RoomMap roomMap) {
+            return handleRoomMap(roomMap);
         }
         return null;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Room.Map is only a supplementary source: it adds names and exits
+     * to rooms already known from Room.Info, but never moves the player.
+     */
+    private MapUpdateEvent handleRoomMap(RoomMap roomMap) {
+        logger.log(Level.DEBUG, "Processing Room.Map (area={0}, rooms={1})",
+                roomMap.getArea(), roomMap.getRooms() != null ? roomMap.getRooms().size() : 0);
+        MapGraph graph = RoomMapAdapter.merge(worldMap, roomMap);
+        if (graph == null) {
+            return null;
+        }
+        return new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null);
     }
 
     //-------------------------------------------------------------------

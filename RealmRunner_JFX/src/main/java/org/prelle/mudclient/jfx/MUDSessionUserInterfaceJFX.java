@@ -23,6 +23,7 @@ import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
+import org.prelle.realmrunner.gmcp.FoeInfo;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsAdd;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsList;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsPackage.LocationType;
@@ -104,6 +105,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private Tab tabTilemap;
 	private ScrollPane scroll;
 	private HBox bxGauges;
+	private FoeBar foeBar;
 	private VBox historyPane;
 	private TextField tfInput;
 	private VBox textLayout;
@@ -188,6 +190,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         channelTabs.managedProperty().bind(channelTabs.visibleProperty());
         
         bxGauges = new HBox(10);
+        foeBar = new FoeBar();
         
         mapTabs = new TabPane();
         
@@ -257,7 +260,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 		// Center area (Channel tabs, internal MUDDockPane with frames around console, gauges, tfInput)
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
-		VBox bxCenter = new VBox(channelTabs, dockPane, bxGauges, tfInput);
+		VBox bxCenter = new VBox(channelTabs, dockPane, foeBar, bxGauges, tfInput);
 		VBox.setVgrow(dockPane, Priority.ALWAYS);
 		HBox.setHgrow(bxCenter, Priority.ALWAYS);
 
@@ -795,6 +798,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private void onGmcpVitals(Vitals vitals) {
 		if (vitals == null) return;
 		this.lastVitals = vitals;
+		// Opponent as reported by some MUDs inside Char.Vitals
+		FoeInfo foe = FoeInfo.fromVitals(vitals);
+		Platform.runLater(() -> foeBar.update(foe));
 		List<ParsedVital> parsedList = parseVitals(vitals);
 		if (parsedList.isEmpty()) return;
 
@@ -890,7 +896,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		if (comm == null || comm.getChan() == null) {
 			return;
 		}
-		onChannelMessage(new ChannelMessageEvent(comm.getChan(), comm.getPlayer(), comm.getMsg()));
+		onChannelMessage(new ChannelMessageEvent(comm.getChan(), comm.getPlayer(), comm.getDisplayText()));
 	}
 
 	//-------------------------------------------------------------------

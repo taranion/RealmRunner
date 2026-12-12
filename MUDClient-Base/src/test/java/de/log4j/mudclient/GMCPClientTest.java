@@ -230,7 +230,7 @@ public class GMCPClientTest implements TelnetConstants {
 		assertEquals("Hello everyone!", chanMsgEvent.message());
 
 		// 8. Send mudstd.room.entities subnegotiation
-		byte[] roomEntitiesMsg = buildSubnegotiation(GMCPHandler.CODE, "mudstd.room.entities {\"data\":[{\"name\":\"Rusty\",\"icon_url\":\"http://test/rusty.png\",\"type\":\"mobile\",\"actions\":[{\"name\":\"Attack\",\"command\":\"attack rusty\",\"emoji\":\"⚔️\"}]}]}");
+		byte[] roomEntitiesMsg = buildSubnegotiation(GMCPHandler.CODE, "mudstd.room.entities [{\"name\":\"Rusty\",\"icon_url\":\"http://test/rusty.png\",\"type\":\"mobile\",\"actions\":[{\"name\":\"Attack\",\"command\":\"attack rusty\",\"emoji\":\"⚔️\"}]}]");
 		pipeline.fireReceive(new BinaryDataEvent(roomEntitiesMsg));
 
 		EntityListEvent roomEntEvent = downstreamEvents.stream()

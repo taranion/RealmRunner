@@ -21,6 +21,7 @@ import org.prelle.ansi.AParsedElement;
 import org.prelle.ansi.commands.DeviceAttributes;
 import org.prelle.ansi.commands.DeviceAttributes.Variant;
 import org.prelle.realmrunner.network.Config;
+import org.prelle.realmrunner.network.SessionProtocol;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MainConfig;
@@ -245,6 +246,14 @@ public class MUDClientMain extends Application {
 	}
 
 	//-------------------------------------------------------------------
+	private static URI getTargetURI(Config cfg) {
+		if (cfg.getProtocol()==SessionProtocol.WEBSOCKET && cfg.getUrl()!=null) {
+			return cfg.getUrl();
+		}
+		return URI.create("telnet://"+cfg.getServer()+":"+cfg.getPort());
+	}
+
+	//-------------------------------------------------------------------
 	private void connectWith(String name, Config connectWith, Stage stage) {
 		logger.log(Level.INFO, "Connect with {0}", connectWith);
 		
@@ -254,7 +263,7 @@ public class MUDClientMain extends Application {
 		try {
 			MUDSession session = MUDSession.builder()
 					.withWorld(name)
-					.withTarget(URI.create("telnet://"+connectWith.getServer()+":"+connectWith.getPort()))
+					.withTarget(getTargetURI(connectWith))
 					.withUserInterface(ui)
 //					.setClientConfig(connectWith)
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")

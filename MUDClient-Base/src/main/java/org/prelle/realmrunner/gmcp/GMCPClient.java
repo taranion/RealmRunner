@@ -28,11 +28,17 @@ import org.prelle.mud4j.gmcp.CharLogin.CharLoginPackage;
 import org.prelle.mud4j.gmcp.CharSkills.CharSkillsPackage;
 import org.prelle.mud4j.gmcp.Client.ClientPackage;
 import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPackage;
+import org.prelle.mud4j.gmcp.Char.CharInventory;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
 import org.prelle.mud4j.gmcp.Comm.ChannelDefinitions;
+import org.prelle.mud4j.gmcp.Comm.CommChannelText;
 import org.prelle.mud4j.gmcp.Comm.CommPackage;
 import org.prelle.mud4j.gmcp.Core.CorePackage;
+import org.prelle.mud4j.gmcp.Room.Player;
+import org.prelle.mud4j.gmcp.Room.RoomItemsPackage;
+import org.prelle.mud4j.gmcp.Room.RoomMobiles;
 import org.prelle.mud4j.gmcp.Room.RoomPackage;
+import org.prelle.mud4j.gmcp.Room.RoomPlayers;
 import org.prelle.mud4j.gmcp.beip.BeipTilemapPackage;
 import org.prelle.mud4j.gmcp.mudstandards.TransmittedEntity;
 import org.prelle.mud4j.gmcp.mudstandards.dialog.MUDStdDialogPackage;
@@ -90,6 +96,16 @@ public class GMCPClient implements MUDEventProcessor {
 	private final List<Consumer<GMCPCommand>> globalListeners = new CopyOnWriteArrayList<>();
 	private final Map<String, ResourceDefinition> knownDefinitions = new ConcurrentHashMap<>();
 
+	/*
+	 * Some MUDs (IRE, CoffeeMUD) send the content of a room in separate packages
+	 * (Room.Players, Room.Mobiles, Char/Room.Items.List). Since the UI expects one
+	 * complete room entity list (like mudstd.room.entities), the parts are cached
+	 * here and combined. NULL means "never received".
+	 */
+	private List<EntityItem> roomPlayers;
+	private List<EntityItem> roomMobiles;
+	private List<EntityItem> roomItems;
+
 	//-------------------------------------------------------------------
 	static {
 		registerDefaultPackages();
@@ -117,6 +133,7 @@ public class GMCPClient implements MUDEventProcessor {
 		registerPackage(new CharLoginPackage());
 		registerPackage(new CharSkillsPackage());
 		registerPackage(new RoomPackage());
+		registerPackage(new RoomItemsPackage());
 		registerPackage(new CommPackage());
 		registerPackage(new MudStdFramePackage());
 		registerPackage(new MudStdRoomPackage());
@@ -280,10 +297,14 @@ public class GMCPClient implements MUDEventProcessor {
 			return switch (cmd) {
 			case ChannelDefinitions chanDefs -> List.of(rcvChannelDefinitions(chanDefs));
 			case AardwolfChannel     chanMsg -> List.of(rcvChannelMessage(chanMsg));
+			case CommChannelText    chanText -> List.of(new ChannelMessageEvent(chanText.getChannel(), chanText.getTalker(), chanText.getText()));
 			case ResourcesDefinition resDefs -> List.of(rcvResourcesDefinition(resDefs), event);
 			case ResourcesUpdate      resUpd -> List.of(rcvResourcesUpdate(resUpd), event);
 			case GMCPRoomEntities   roomEnts -> List.of(rcvRoomEntities(roomEnts));
+			case RoomPlayers         players -> List.of(rcvRoomPlayers(players), event);
+			case RoomMobiles         mobiles -> List.of(rcvRoomMobiles(mobiles), event);
 			case CharItemsList     itemsList -> List.of(rcvCharItemsList(itemsList));
+			case CharInventory     inventory -> List.of(rcvCharInventory(inventory), event);
 			case CharItemsAdd       itemsAdd -> List.of(rcvCharItemsAdd(itemsAdd));
 			case CharItemsRemove    itemsRem -> List.of(rcvCharItemsRemove(itemsRem));
 			case CharItemsUpdate    itemsUpd -> List.of(rcvCharItemsUpdate(itemsUpd));
@@ -341,7 +362,75 @@ public class GMCPClient implements MUDEventProcessor {
 				}
 			}
 		}
+		// A complete list replaces all partial room information
+		roomPlayers = null;
+		roomMobiles = null;
+		roomItems = null;
 		return new EntityListEvent(EntityListScope.ROOM, items);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Combine the separately received parts of the room content into one list
+	 */
+	private PipeEvent combinedRoomEntities() {
+		List<EntityItem> all = new ArrayList<>();
+		if (roomPlayers != null) all.addAll(roomPlayers);
+		if (roomMobiles != null) all.addAll(roomMobiles);
+		if (roomItems != null) all.addAll(roomItems);
+		return new EntityListEvent(EntityListScope.ROOM, all);
+	}
+
+	//-------------------------------------------------------------------
+	private PipeEvent rcvRoomPlayers(RoomPlayers players) {
+		List<EntityItem> items = new ArrayList<>();
+		for (Player p : players) {
+			if (p == null || p.getName() == null) continue;
+			String display = (p.getFullname() != null && !p.getFullname().isBlank()) ? p.getFullname() : p.getName();
+			// No actions available from this source
+			items.add(new EntityItem(p.getName(), display, null, "player", p.getName(), List.of()));
+		}
+		roomPlayers = items;
+		return combinedRoomEntities();
+	}
+
+	//-------------------------------------------------------------------
+	private PipeEvent rcvRoomMobiles(RoomMobiles mobiles) {
+		List<EntityItem> items = new ArrayList<>();
+		if (mobiles.getMobiles() != null) {
+			for (RoomMobiles.Mobile m : mobiles.getMobiles()) {
+				if (m == null || m.getName() == null) continue;
+				String id = (m.getId() != null) ? m.getId() : m.getName();
+				// No actions available from this source
+				items.add(new EntityItem(id, m.getName(), null, "mobile", null, List.of()));
+			}
+		}
+		roomMobiles = items;
+		return combinedRoomEntities();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Char.Inventory contains carried and worn items. Since there is no separate
+	 * equipment view, all items go to the inventory; worn/wielded ones are marked.
+	 */
+	private PipeEvent rcvCharInventory(CharInventory inventory) {
+		List<EntityItem> items = new ArrayList<>();
+		if (inventory.getItems() != null) {
+			for (CharInventory.Item it : inventory.getItems()) {
+				if (it == null || it.getName() == null) continue;
+				String name = it.getName();
+				if (it.isWielded()) {
+					name += " (wielded)";
+				} else if (it.isWorn()) {
+					name += " (worn)";
+				}
+				String id = (it.getId() != null) ? it.getId() : name;
+				// Icon is only a name, no URL - and no actions available from this source
+				items.add(new EntityItem(id, name, null, "item", null, List.of()));
+			}
+		}
+		return new EntityListEvent(EntityListScope.INVENTORY, items);
 	}
 
 	//-------------------------------------------------------------------
@@ -355,13 +444,28 @@ public class GMCPClient implements MUDEventProcessor {
 				}
 			}
 		}
+		if (scope == EntityListScope.ROOM) {
+			roomItems = items;
+			return combinedRoomEntities();
+		}
 		return new EntityListEvent(scope, items);
+	}
+
+	//-------------------------------------------------------------------
+	private void removeCachedRoomItem(String id, String name) {
+		if (roomItems == null) return;
+		roomItems.removeIf(i -> (id != null) ? id.equals(i.id()) : (name != null && name.equals(i.name())));
 	}
 
 	//-------------------------------------------------------------------
 	private PipeEvent rcvCharItemsAdd(CharItemsAdd add) {
 		EntityListScope scope = toScope(add.getLocation());
 		EntityItem item = toEntityItem(add.getItem());
+		if (scope == EntityListScope.ROOM && item != null) {
+			if (roomItems == null) roomItems = new ArrayList<>();
+			removeCachedRoomItem(item.id(), item.name());
+			roomItems.add(item);
+		}
 		return new EntityListAddEvent(scope, item);
 	}
 
@@ -370,6 +474,9 @@ public class GMCPClient implements MUDEventProcessor {
 		EntityListScope scope = toScope(remove.getLocation());
 		String id = remove.getItem() != null ? remove.getItem().getId() : null;
 		String name = remove.getItem() != null ? remove.getItem().getName() : null;
+		if (scope == EntityListScope.ROOM) {
+			removeCachedRoomItem(id, name);
+		}
 		return new EntityListRemoveEvent(scope, id, name);
 	}
 
@@ -377,6 +484,10 @@ public class GMCPClient implements MUDEventProcessor {
 	private PipeEvent rcvCharItemsUpdate(CharItemsUpdate update) {
 		EntityListScope scope = toScope(update.getLocation());
 		EntityItem item = toEntityItem(update.getItem());
+		if (scope == EntityListScope.ROOM && item != null && roomItems != null) {
+			removeCachedRoomItem(item.id(), item.name());
+			roomItems.add(item);
+		}
 		return new EntityListAddEvent(scope, item);
 	}
 
@@ -391,7 +502,7 @@ public class GMCPClient implements MUDEventProcessor {
 
 	//-------------------------------------------------------------------
 	private PipeEvent rcvChannelMessage(AardwolfChannel chanMsg) {
-		return new ChannelMessageEvent(chanMsg.getChan(), chanMsg.getPlayer(), chanMsg.getMsg());
+		return new ChannelMessageEvent(chanMsg.getChan(), chanMsg.getPlayer(), chanMsg.getDisplayText());
 	}
 
 	//-------------------------------------------------------------------

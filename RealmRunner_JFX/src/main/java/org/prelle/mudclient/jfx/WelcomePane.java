@@ -1,6 +1,7 @@
 package org.prelle.mudclient.jfx;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map.Entry;
@@ -18,6 +19,7 @@ import atlantafx.base.layout.InputGroup;
 import atlantafx.base.theme.Styles;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
@@ -101,13 +103,66 @@ public class WelcomePane extends VBox {
 		lblPort.setVisible(false);
 		lblPort.setManaged(false);
 		
-		tfPort.disableProperty().bind(cbProto.valueProperty().isEqualTo(SessionProtocol.WEBSOCKET.name()));
+		tfPort.disableProperty().bind(cbProto.valueProperty().isEqualTo(SessionProtocol.WEBSOCKET));
+		cbProto.valueProperty().addListener( (_,_,proto) -> 
+			tfHost.setPromptText(proto==SessionProtocol.WEBSOCKET ? "wss://server/path" : "server"));
 
-		var group = new InputGroup(cbProto, tfHost, tfPort);
-		group.setMaxWidth(400);
+		var btnConnect = new Button(Localization.getString("button.connect"));
+		btnConnect.getStyleClass().add(Styles.ACCENT);
+		btnConnect.disableProperty().bind(tfHost.textProperty().isEmpty());
+		Runnable doConnect = () -> {
+			Config cfg = createConfig(cbProto.getValue(), tfHost.getText(), tfPort.getText());
+			if (cfg!=null) {
+				onWorldSelected.accept(cfg.getServer(), cfg);
+			}
+		};
+		btnConnect.setOnAction( _ -> doConnect.run());
+		tfHost.setOnAction( _ -> { if (!btnConnect.isDisabled()) doConnect.run(); });
+		tfPort.setOnAction( _ -> { if (!btnConnect.isDisabled()) doConnect.run(); });
+
+		var group = new InputGroup(cbProto, tfHost, tfPort, btnConnect);
+		group.setMaxWidth(500);
 		
 		VBox worldBox = new VBox(10, lbWorlds, group);
 		getChildren().addAll(worldBox);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Build a connection configuration from the values entered by the user.
+	 * @return Configuration or NULL, if the input is invalid
+	 */
+	private static Config createConfig(SessionProtocol proto, String hostText, String portText) {
+		String host = hostText.trim();
+		if (host.isEmpty()) return null;
+		Config cfg = new Config();
+		cfg.setProtocol(proto);
+		if (proto==SessionProtocol.WEBSOCKET) {
+			if (!host.contains("://")) {
+				host = "wss://"+host;
+			}
+			try {
+				URI url = URI.create(host);
+				if (url.getHost()==null) return null;
+				cfg.setUrl(url);
+				cfg.setServer(url.getHost());
+				cfg.setPort(url.getPort());
+			} catch (IllegalArgumentException e) {
+				return null;
+			}
+		} else {
+			cfg.setServer(host);
+			int port = 23;
+			if (!portText.isBlank()) {
+				try {
+					port = Integer.parseInt(portText.trim());
+				} catch (NumberFormatException e) {
+					return null;
+				}
+			}
+			cfg.setPort(port);
+		}
+		return cfg;
 	}
 
 	//-------------------------------------------------------------------
