@@ -2,7 +2,6 @@ module org.prelle.realmrunner_cli {
 	exports org.prelle.realmrunner.terminal;
 
 	requires java.desktop;
-	requires jlayer;
 	requires org.prelle.gmcp;
 	requires org.prelle.libansi;
 	requires org.prelle.libterminal;

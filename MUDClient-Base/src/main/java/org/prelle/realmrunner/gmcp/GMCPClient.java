@@ -28,7 +28,28 @@ import org.prelle.mud4j.gmcp.CharLogin.CharLoginPackage;
 import org.prelle.mud4j.gmcp.CharSkills.CharSkillsPackage;
 import org.prelle.mud4j.gmcp.Client.ClientPackage;
 import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPackage;
+import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay;
+import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaStop;
 import org.prelle.mud4j.gmcp.Char.CharInventory;
+import org.prelle.mud4j.gmcp.Room.RoomInfo;
+import org.prelle.mud4j.gmcp.mudforge.MudForgeMapEntity;
+import org.prelle.mud4j.gmcp.mudforge.MudForgeMapPackage;
+import org.prelle.mud4j.gmcp.mudforge.MudForgeMapUpdate;
+import org.prelle.mud4j.gmcp.mudforge.MudForgeMapView;
+import org.prelle.mud4j.gmcp.Char.CharQuests;
+import org.prelle.mud4j.gmcp.ire.IRETasksPackage;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharPackage;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharQuests;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsDef;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsValues;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharStatsDef;
+import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharStatsValues;
+import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedQuest;
+import org.prelle.mud4j.gmcp.ire.Task;
+import org.prelle.mud4j.gmcp.ire.TasksCompleted;
+import org.prelle.mud4j.gmcp.ire.TasksList;
+import org.prelle.mud4j.gmcp.ire.TasksRequest;
+import org.prelle.mud4j.gmcp.ire.TasksUpdate;
 import org.prelle.mud4j.gmcp.Comm.AardwolfChannel;
 import org.prelle.mud4j.gmcp.Comm.ChannelDefinitions;
 import org.prelle.mud4j.gmcp.Comm.CommChannelText;
@@ -59,6 +80,9 @@ import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.MUDEventProcessor;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.Resource;
+import org.prelle.realmrunner.media.MediaType;
+import org.prelle.realmrunner.media.PlayMediaEvent;
+import org.prelle.realmrunner.media.StopMediaEvent;
 import org.prelle.mudevents.ResourceDefinition;
 import org.prelle.mudevents.ResourceDefinitionEvent;
 import org.prelle.mudevents.ResourceUpdateEvent;
@@ -71,6 +95,11 @@ import org.prelle.mudevents.game.EntityListAddEvent;
 import org.prelle.mudevents.game.EntityListEvent;
 import org.prelle.mudevents.game.EntityListRemoveEvent;
 import org.prelle.mudevents.game.EntityListScope;
+import org.prelle.mudevents.game.Quest;
+import org.prelle.mudevents.game.QuestListEvent;
+import org.prelle.mudevents.game.QuestObjective;
+import org.prelle.mudevents.game.QuestState;
+import org.prelle.mudevents.game.QuestType;
 import org.prelle.mudevents.telnet.MUDEventsTelnetEventFactory;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
 import org.prelle.telnet.event.TelnetSubnegotiationEvent;
@@ -106,6 +135,13 @@ public class GMCPClient implements MUDEventProcessor {
 	private List<EntityItem> roomMobiles;
 	private List<EntityItem> roomItems;
 
+	/*
+	 * IRE.Tasks sends a complete list, but also single updates. Since the UI
+	 * expects the complete quest log, the entries are cached here (by id).
+	 */
+	private final Map<String, Quest> ireTasks = new LinkedHashMap<>();
+	private volatile boolean ireTasksRequested;
+
 	//-------------------------------------------------------------------
 	static {
 		registerDefaultPackages();
@@ -132,6 +168,8 @@ public class GMCPClient implements MUDEventProcessor {
 		registerPackage(new CharItemsPackage());
 		registerPackage(new CharLoginPackage());
 		registerPackage(new CharSkillsPackage());
+		registerPackage(new IRETasksPackage());
+		registerPackage(new MudStdCharPackage());
 		registerPackage(new RoomPackage());
 		registerPackage(new RoomItemsPackage());
 		registerPackage(new CommPackage());
@@ -146,6 +184,7 @@ public class GMCPClient implements MUDEventProcessor {
 		registerPackage(new TerminalPackage());
 		registerPackage(new WebviewPackage());
 		registerPackage(new NukeFireMapPackage());
+		registerPackage(new MudForgeMapPackage());
 	}
 
 	//-------------------------------------------------------------------
@@ -293,21 +332,53 @@ public class GMCPClient implements MUDEventProcessor {
 			logger.log(Level.DEBUG, "GMCPClient inbound GMCP command: {0}", cmd);
 			dispatch(cmd);
 
+			// MudForge: a character entering the game is the cue to subscribe the map feed
+			if ("char.base".equalsIgnoreCase(cmd.getCommandName())) {
+				requestMudForgeRange();
+			}
+			// Dark Wizardry: fires once on entering the game. Item pulls are answered
+			// even without the "config +charitems" stream
+			if ("comm.login".equalsIgnoreCase(cmd.getCommandName())) {
+				requestItemSnapshot();
+			}
+			// IRE: Char.Name is sent once after login - ask for the quest log.
+			// Servers that do not know IRE.Tasks simply ignore it.
+			if ("char.name".equalsIgnoreCase(cmd.getCommandName()) && !ireTasksRequested) {
+				ireTasksRequested = true;
+				requestTasks();
+			}
+
 			// Convert GMCP commands to domain/Fach-Events
 			return switch (cmd) {
+			case RoomInfo           roomInfo -> rcvRoomInfo(roomInfo, event);
+			case MudForgeMapView      mfView -> mudForgeRoomContent(mudForge.apply(mfView), event);
+			case MudForgeMapUpdate     mfUpd -> mudForgeRoomContent(mudForge.apply(mfUpd), event);
 			case ChannelDefinitions chanDefs -> List.of(rcvChannelDefinitions(chanDefs));
 			case AardwolfChannel     chanMsg -> List.of(rcvChannelMessage(chanMsg));
-			case CommChannelText    chanText -> List.of(new ChannelMessageEvent(chanText.getChannel(), chanText.getTalker(), chanText.getText()));
+			case CommChannelText    chanText -> List.of(new ChannelMessageEvent(chanText.getChannel(), chanText.getTalker(), InlineColorCodes.toAnsi(chanText.getText())));
 			case ResourcesDefinition resDefs -> List.of(rcvResourcesDefinition(resDefs), event);
 			case ResourcesUpdate      resUpd -> List.of(rcvResourcesUpdate(resUpd), event);
 			case GMCPRoomEntities   roomEnts -> List.of(rcvRoomEntities(roomEnts));
 			case RoomPlayers         players -> List.of(rcvRoomPlayers(players), event);
 			case RoomMobiles         mobiles -> List.of(rcvRoomMobiles(mobiles), event);
 			case CharItemsList     itemsList -> List.of(rcvCharItemsList(itemsList));
-			case CharInventory     inventory -> List.of(rcvCharInventory(inventory), event);
+			case CharInventory     inventory -> (inventory.isRecognized() && inventory.getContainerId() == null)
+					? withEvent(rcvCharInventory(inventory), event)
+					: List.of(event); // Unknown layout or a single container's content - keep current list
+			case CharQuests           quests -> List.of(rcvCharQuests(quests), event);
+			case TasksList          tasksList -> List.of(rcvTasks(tasksList, true, false), event);
+			case TasksUpdate         tasksUpd -> List.of(rcvTasks(tasksUpd, false, false), event);
+			case TasksCompleted     tasksDone -> List.of(rcvTasks(tasksDone, false, true), event);
+			case MudStdCharQuests mudstdQuest -> List.of(rcvMudStdQuests(mudstdQuest), event);
+			case MudStdCharStatsDef    statsDef -> List.of(charTraits.apply(statsDef), event);
+			case MudStdCharStatsValues statsVal -> List.of(charTraits.apply(statsVal), event);
+			case MudStdCharSkillsDef  skillsDef -> List.of(charTraits.apply(skillsDef), event);
+			case MudStdCharSkillsValues skillsVal -> List.of(charTraits.apply(skillsVal), event);
 			case CharItemsAdd       itemsAdd -> List.of(rcvCharItemsAdd(itemsAdd));
 			case CharItemsRemove    itemsRem -> List.of(rcvCharItemsRemove(itemsRem));
 			case CharItemsUpdate    itemsUpd -> List.of(rcvCharItemsUpdate(itemsUpd));
+			case ClientMediaPlay   mediaPlay -> List.of(convertMediaPlay(mediaPlay));
+			case ClientMediaStop   mediaStop -> List.of(convertMediaStop(mediaStop));
 			default -> List.of(event);
 			};
 		}
@@ -344,7 +415,7 @@ public class GMCPClient implements MUDEventProcessor {
 		}
 		return new EntityItem(
 				e.getId(),
-				e.getName(),
+				InlineColorCodes.strip(e.getName()),
 				e.getIcon_url(),
 				e.getType() != null ? e.getType().name().toLowerCase() : "item",
 				e.getKeyword(),
@@ -366,6 +437,84 @@ public class GMCPClient implements MUDEventProcessor {
 		roomPlayers = null;
 		roomMobiles = null;
 		roomItems = null;
+		return new EntityListEvent(EntityListScope.ROOM, items);
+	}
+
+	//-------------------------------------------------------------------
+	/** Range of rooms in each direction requested via MudForge.Map.Range */
+	public final static int MUDFORGE_RANGE = 12;
+	private final MudForgeEntityTracker mudForge = new MudForgeEntityTracker();
+	/** State of mudstd.char.stats.* and mudstd.char.skills.* */
+	private final CharTraitsTracker charTraits = new CharTraitsTracker();
+	private volatile int lastRoomNum;
+	private volatile int mudForgeRequests;
+	private volatile long lastMudForgeRequest;
+
+	//-------------------------------------------------------------------
+	/**
+	 * Subscribe to the MudForge map feed (creatures, players, doors, time and weather).
+	 * Servers that do not know the package simply ignore it.
+	 */
+	/**
+	 * Ask for carried and worn items (Char.Items.Inv / Char.Items.Wear)
+	 */
+	public void requestItemSnapshot() {
+		if (pipeline == null) return;
+		send("Char.Items.Inv", null);
+		send("Char.Items.Wear", null);
+	}
+
+	//-------------------------------------------------------------------
+	public void requestMudForgeRange() {
+		mudForgeRequests++;
+		lastMudForgeRequest = System.currentTimeMillis();
+		send("MudForge.Map.Range", "{\"x\":" + MUDFORGE_RANGE + ",\"y\":" + MUDFORGE_RANGE + "}");
+	}
+
+	//-------------------------------------------------------------------
+	public MudForgeEntityTracker getMudForgeEntities() {
+		return mudForge;
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> rcvRoomInfo(RoomInfo info, PipeEvent event) {
+		lastRoomNum = info.getNum();
+		if (mudForge.isActive()) {
+			return List.of(event, mudForgeRoomEntities());
+		}
+		// Not answered yet: ask again a few times (the server may have ignored an early request)
+		if (pipeline != null && mudForgeRequests > 0 && mudForgeRequests < 3
+				&& System.currentTimeMillis() - lastMudForgeRequest > 3000) {
+			requestMudForgeRange();
+		}
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> mudForgeRoomContent(java.util.Set<Integer> changedRooms, PipeEvent event) {
+		if (changedRooms.contains(lastRoomNum)) {
+			return List.of(event, mudForgeRoomEntities());
+		}
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Creatures and players MudForge reports for the current room
+	 */
+	private PipeEvent mudForgeRoomEntities() {
+		List<EntityItem> items = new ArrayList<>();
+		for (MudForgeMapEntity e : mudForge.inRoom(lastRoomNum)) {
+			if (e.getName() == null || e.getName().isBlank()) continue;
+			String type = e.isPlayer() ? "player" : "mobile";
+			StringBuilder name = new StringBuilder(e.getName());
+			if (e.getLevel() > 0) name.append(" [").append(e.getLevel()).append("]");
+			if (e.getRank() >= 2) name.append(" \u2620");       // boss
+			else if (e.getRank() == 1) name.append(" \u2605");  // miniboss
+			if (e.isShop()) name.append(" \u2696");
+			// No actions available from this source
+			items.add(new EntityItem("mf#" + e.getId(), name.toString(), null, type, null, List.of()));
+		}
 		return new EntityListEvent(EntityListScope.ROOM, items);
 	}
 
@@ -412,25 +561,139 @@ public class GMCPClient implements MUDEventProcessor {
 	//-------------------------------------------------------------------
 	/**
 	 * Char.Inventory contains carried and worn items. Since there is no separate
-	 * equipment view, all items go to the inventory; worn/wielded ones are marked.
+	 * equipment view, all items go to the inventory; worn/wielded ones are marked,
+	 * items inside a container (SWmud bags) are indented.
 	 */
-	private PipeEvent rcvCharInventory(CharInventory inventory) {
+	private static List<PipeEvent> withEvent(List<PipeEvent> list, PipeEvent event) {
+		List<PipeEvent> ret = new ArrayList<>(list);
+		ret.add(event);
+		return ret;
+	}
+
+	//-------------------------------------------------------------------
+	/** Set once a MUD has reported equipment - from then on, an empty list is news */
+	private boolean equipmentSeen;
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> rcvCharInventory(CharInventory inventory) {
 		List<EntityItem> items = new ArrayList<>();
+		List<EntityItem> equipped = new ArrayList<>();
 		if (inventory.getItems() != null) {
+			int pos = 0;
 			for (CharInventory.Item it : inventory.getItems()) {
-				if (it == null || it.getName() == null) continue;
+				pos++;
+				if (it == null || it.getName() == null || it.getName().isBlank()) continue;
 				String name = it.getName();
+				boolean equip = it.isWielded() || it.isWorn();
 				if (it.isWielded()) {
 					name += " (wielded)";
-				} else if (it.isWorn()) {
-					name += " (worn)";
 				}
-				String id = (it.getId() != null) ? it.getId() : name;
+				if (it.getContainer() != null) {
+					name = "  \u2514 " + name;
+				}
+				// Some MUDs send names only - those need not be unique
+				String id = (it.getId() != null && !it.getId().isBlank()) ? it.getId() : ("inv#" + pos);
 				// Icon is only a name, no URL - and no actions available from this source
-				items.add(new EntityItem(id, name, null, "item", null, List.of()));
+				(equip ? equipped : items).add(new EntityItem(id, name, null, "item", null, List.of()));
 			}
 		}
-		return new EntityListEvent(EntityListScope.INVENTORY, items);
+		List<PipeEvent> ret = new ArrayList<>();
+		ret.add(new EntityListEvent(EntityListScope.INVENTORY, items));
+		if (!equipped.isEmpty() || equipmentSeen) {
+			equipmentSeen = true;
+			ret.add(new EntityListEvent(EntityListScope.EQUIPMENT, equipped));
+		}
+		return ret;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Char.Quests always contains the complete quest log. The command attached
+	 * to objectives (a hint for beginners) is not part of the domain model.
+	 */
+	private PipeEvent rcvCharQuests(CharQuests charQuests) {
+		List<Quest> quests = new ArrayList<>();
+		if (charQuests.getQuests() != null) {
+			for (CharQuests.Quest q : charQuests.getQuests()) {
+				if (q == null) continue;
+				List<QuestObjective> objectives = new ArrayList<>();
+				if (q.getObjectives() != null) {
+					for (CharQuests.Objective o : q.getObjectives()) {
+						if (o == null) continue;
+						// Only objectives that count something have a progress
+						boolean counting = o.getRequired() > 1;
+						objectives.add(new QuestObjective(null, o.getDesc(), null, o.isDone(),
+								counting ? o.getCurrent() : null,
+								counting ? o.getRequired() : null));
+					}
+				}
+				String name = (q.getName() != null) ? q.getName() : q.getId();
+				QuestState state = q.isFailed() ? QuestState.FAILED : (q.isComplete() ? QuestState.COMPLETED : QuestState.ACTIVE);
+				quests.add(new Quest(q.getId(), name, null, QuestType.QUEST, null, state, q.getPriority(), List.of(), objectives));
+			}
+		}
+		return new QuestListEvent(quests);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * mudstd.char.quests always contains the complete quest log
+	 */
+	private PipeEvent rcvMudStdQuests(MudStdCharQuests received) {
+		List<Quest> quests = new ArrayList<>();
+		for (TransmittedQuest tq : received) {
+			if (tq == null || tq.getId() == null) continue;
+			quests.add(tq.toQuest());
+		}
+		return new QuestListEvent(quests);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Ask an IRE server for the quest log (IRE.Tasks.Request)
+	 */
+	public void requestTasks() {
+		if (pipeline == null) return;
+		send(new TasksRequest());
+	}
+
+	//-------------------------------------------------------------------
+	private static QuestType toQuestType(String ireType) {
+		if (ireType == null) return QuestType.QUEST;
+		String t = ireType.trim().toLowerCase();
+		if (t.startsWith("achievement")) return QuestType.ACHIEVEMENT;
+		if (t.startsWith("task")) return QuestType.TASK;
+		return QuestType.QUEST;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * IRE.Tasks.List replaces the cached list, IRE.Tasks.Update and
+	 * IRE.Tasks.Completed only change single entries. In all cases the
+	 * complete quest log is emitted.
+	 * @param replace   TRUE, if the list replaces all known entries
+	 * @param completed TRUE, if all contained entries are to be marked completed
+	 */
+	private PipeEvent rcvTasks(List<Task> tasks, boolean replace, boolean completed) {
+		synchronized (ireTasks) {
+			if (replace) {
+				ireTasks.clear();
+			}
+			for (Task t : tasks) {
+				if (t == null) continue;
+				String id = (t.getId() != null) ? t.getId() : t.getName();
+				if (id == null) continue;
+				String name = (t.getName() != null) ? t.getName() : id;
+				String desc = (t.getDesc() != null && !t.getDesc().isBlank()) ? t.getDesc() : null;
+				String cmd  = (t.getCmd() != null && !t.getCmd().isBlank()) ? t.getCmd() : null;
+				String group = (t.getGroup() != null && !t.getGroup().isBlank()) ? t.getGroup() : null;
+				QuestState state = (completed || t.isCompleted()) ? QuestState.COMPLETED : QuestState.ACTIVE;
+				// The IRE command shows more information on the entry
+				List<EntityAction> actions = (cmd != null) ? List.of(new EntityAction("Info", cmd, null, "normal")) : List.of();
+				ireTasks.put(id, new Quest(id, name, desc, toQuestType(t.getType()), group, state, null, actions, List.of()));
+			}
+			return new QuestListEvent(new ArrayList<>(ireTasks.values()));
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -502,7 +765,7 @@ public class GMCPClient implements MUDEventProcessor {
 
 	//-------------------------------------------------------------------
 	private PipeEvent rcvChannelMessage(AardwolfChannel chanMsg) {
-		return new ChannelMessageEvent(chanMsg.getChan(), chanMsg.getPlayer(), chanMsg.getDisplayText());
+		return new ChannelMessageEvent(chanMsg.getChan(), chanMsg.getPlayer(), InlineColorCodes.toAnsi(chanMsg.getDisplayText()));
 	}
 
 	//-------------------------------------------------------------------
@@ -529,6 +792,48 @@ public class GMCPClient implements MUDEventProcessor {
 			resourcesMap.put(ur.getId(), rsrc);
 		}
 		return new ResourceUpdateEvent(resourcesMap);
+	}
+
+	//-------------------------------------------------------------------
+	private static MediaType convertMediaType(ClientMediaPlay.Type type) {
+		if (type == null) return null;
+		return switch (type) {
+		case SOUND -> MediaType.SOUND;
+		case MUSIC -> MediaType.MUSIC;
+		case VIDEO -> MediaType.VIDEO;
+		};
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Convert GMCP <code>Client.Media.Play</code> into the protocol independent
+	 * {@link PlayMediaEvent}.
+	 */
+	static PlayMediaEvent convertMediaPlay(ClientMediaPlay play) {
+		MediaType type = convertMediaType(play.type);
+		return new PlayMediaEvent(
+				play.name,
+				play.url,
+				(type != null) ? type : MediaType.SOUND,
+				(play.volume != null) ? play.volume : PlayMediaEvent.DEFAULT_VOLUME,
+				play.loops,
+				(play.priority != null) ? play.priority : PlayMediaEvent.DEFAULT_PRIORITY,
+				play.cont,
+				play.key,
+				play.tag);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Convert GMCP <code>Client.Media.Stop</code> into the protocol independent
+	 * {@link StopMediaEvent}.
+	 */
+	static StopMediaEvent convertMediaStop(ClientMediaStop stop) {
+		Integer fadeout = stop.fadeout;
+		if (fadeout == null && stop.fadeaway) {
+			fadeout = 5000; // Default duration from the Client.Media specification
+		}
+		return new StopMediaEvent(stop.name, convertMediaType(stop.type), stop.key, stop.tag, stop.priority, fadeout);
 	}
 
 	//-------------------------------------------------------------------

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.System.Logger;
+import java.util.Objects;
 
 /**
  * This class helps with the need from the terminal to write into an OutputStream,
@@ -35,11 +36,12 @@ public class DataFromTerminalOutputStream extends OutputStream {
 		}		
 	}
 	
-	private final static int BUFFER_SIZE = 1024;
+	private final static int BUFFER_SIZE = 4096;
 	
-	private byte[] ringBuffer = new byte[BUFFER_SIZE];
+	private final byte[] ringBuffer = new byte[BUFFER_SIZE];
 	private int readPos = 0;
 	private int available = 0;
+	private boolean closed = false;
 
 	private int writePos = 0;
 	private int capacity = BUFFER_SIZE;
@@ -68,6 +70,9 @@ public class DataFromTerminalOutputStream extends OutputStream {
 		synchronized (ringBuffer) {
 			// Wait until there is space in the buffer
 			waitForCapacity();
+			if (closed) {
+				throw new IOException("Stream closed");
+			}
 			if (capacity==0) {
 				// Failed to write
 				throw new IOException("Buffer overflow: SIZE="+BUFFER_SIZE);
@@ -84,12 +89,53 @@ public class DataFromTerminalOutputStream extends OutputStream {
 	}
 
 	//-------------------------------------------------------------------
+	@Override
+	public void write(byte[] b, int off, int len) throws IOException {
+		Objects.checkFromIndexSize(off, len, b.length);
+		int pos = off;
+		int remaining = len;
+		synchronized (ringBuffer) {
+			while (remaining > 0) {
+				waitForCapacity();
+				if (closed) {
+					throw new IOException("Stream closed");
+				}
+				int toWrite = Math.min(remaining, capacity);
+				int firstPart = Math.min(toWrite, BUFFER_SIZE - writePos);
+				System.arraycopy(b, pos, ringBuffer, writePos, firstPart);
+				int secondPart = toWrite - firstPart;
+				if (secondPart > 0) {
+					System.arraycopy(b, pos + firstPart, ringBuffer, 0, secondPart);
+				}
+				writePos = (writePos + toWrite) % BUFFER_SIZE;
+				available += toWrite;
+				capacity -= toWrite;
+				pos += toWrite;
+				remaining -= toWrite;
+
+				ringBuffer.notifyAll();
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public void close() throws IOException {
+		synchronized (ringBuffer) {
+			closed = true;
+			ringBuffer.notifyAll();
+		}
+	}
+
+	//-------------------------------------------------------------------
 	private void waitForCapacity() {
 		synchronized (ringBuffer) {
-			while (capacity == 0) {
+			while (capacity == 0 && !closed) {
 				try {
 					ringBuffer.wait();
 				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return;
 				}
 			}
 		}
@@ -99,11 +145,16 @@ public class DataFromTerminalOutputStream extends OutputStream {
 	private int read() throws IOException {
 //		logger.log(Logger.Level.INFO, "ENTER: read");
 		synchronized (ringBuffer) {
-			while (available == 0) {
+			while (available == 0 && !closed) {
 				try {
 					ringBuffer.wait();
 				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return -1;
 				}
+			}
+			if (available == 0) {
+				return -1;
 			}
 			
 			int b = ringBuffer[ readPos ] & 0xFF; // Convert to unsigned

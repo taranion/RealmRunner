@@ -480,7 +480,7 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 		} else if (event instanceof TelnetCommandEvent) {
 			return List.of();
 		} else {
-			logger.log(Level.DEBUG, "Unknown event type {0} received: {1}", event.getClass(), event);
+			logger.log(Level.DEBUG, "Ignored event type {0} received: {1}", event.getClass(), event);
 		}
 		return List.of(event);
 	}

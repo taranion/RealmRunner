@@ -49,4 +49,34 @@ public class FoeInfoTest {
 		// Absolute value without maximum cannot be shown as percentage
 		assertNull(FoeInfo.fromVitals(vitals("{\"foe\":{\"name\":\"a dragon\",\"hp\":5000}}")).percent());
 	}
+
+	@Test
+	public void testFromStatusAardwolf() {
+		java.util.Map<String, String> status = new java.util.LinkedHashMap<>();
+		status.put("level", "1");
+		status.put("pos", "Fighting");
+		status.put("enemy", "a giant rat");
+		status.put("enemypct", "75");
+		assertTrue(FoeInfo.hasEnemyData(status));
+		FoeInfo foe = FoeInfo.fromStatus(status);
+		assertEquals("a giant rat", foe.name());
+		assertEquals(75.0, foe.percent());
+		assertNull(foe.target());
+	}
+
+	@Test
+	public void testFromStatusNoEnemy() {
+		java.util.Map<String, String> status = new java.util.LinkedHashMap<>();
+		status.put("enemy", "");
+		status.put("enemypct", "0");
+		assertTrue(FoeInfo.hasEnemyData(status));
+		assertNull(FoeInfo.fromStatus(status));
+		assertFalse(FoeInfo.hasEnemyData(java.util.Map.of("level", "1")));
+	}
+
+	@Test
+	public void testVitalsWithoutFoeData() {
+		assertFalse(FoeInfo.hasFoeData(java.util.Map.of("hp", 17, "mana", 115)));
+		assertTrue(FoeInfo.hasFoeData(java.util.Map.of("hp", 17, "incombat", false)));
+	}
 }

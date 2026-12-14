@@ -57,7 +57,7 @@ public class ResourceBar extends HBox {
         lblName.setMinWidth(Region.USE_PREF_SIZE);
 
         trackPane = new ResourceTrackPane();
-        trackPane.setStyle("-fx-background-color: -fx-box-border, -fx-control-inner-background; -fx-background-insets: 0, 1; -fx-background-radius: 3, 2;");
+        trackPane.setStyle("-fx-background-color: -color-border-default, -color-bg-subtle; -fx-background-insets: 0, 1; -fx-background-radius: 3, 2;");
         trackPane.setPrefHeight(18);
         trackPane.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(trackPane, Priority.ALWAYS);

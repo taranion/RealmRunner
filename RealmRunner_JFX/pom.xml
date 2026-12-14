@@ -8,13 +8,13 @@
 
 	<properties>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-		<javafx.version>26.0.2</javafx.version>
+		<javafx.version>27.0.1</javafx.version>
 		<maven.deploy.skip>false</maven.deploy.skip>
 		<maven.install.skip>false</maven.install.skip>
 		<javafx.plugin.version>0.0.8</javafx.plugin.version>
 		<client.plugin.version>1.0.21</client.plugin.version>
-		<maven.compiler.target>25</maven.compiler.target>
-		<maven.compiler.source>25</maven.compiler.source>
+		<maven.compiler.target>27</maven.compiler.target>
+		<maven.compiler.source>27</maven.compiler.source>
 	</properties>
 
 	<repositories>

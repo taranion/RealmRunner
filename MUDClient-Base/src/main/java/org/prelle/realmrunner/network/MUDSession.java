@@ -27,6 +27,8 @@ import org.prelle.mxp.telnet.MXPOption;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
 import org.prelle.realmrunner.gmcp.GMCPClient;
+import org.prelle.realmrunner.media.MSPProcessor;
+import org.prelle.realmrunner.media.MediaPlayerProcessor;
 import org.prelle.realmrunner.mapper.MUDMapperProcessor;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.telnet.mud.MUDServerDataProtocol;
@@ -67,6 +69,7 @@ public class MUDSession implements MUDEventProcessor {
 	private GMCPHandler gmcp;
 	private GMCPClient gmcpClient;
 	private MUDMapperProcessor mapper;
+	private MediaPlayerProcessor media;
 	private LLMAutoTranslate translator;
 	private AutoTTS tts;
 	private MXPInputStreamFilter mxpFilter;
@@ -132,18 +135,26 @@ public class MUDSession implements MUDEventProcessor {
 		gmcpClient = new GMCPClient();
 		mapper = new MUDMapperProcessor();
 		ANSILayer ansi = new ANSILayer();
+		media = new MediaPlayerProcessor(this);
 		
 		pipeline
 			.then(connection)
 			.then(telnet)
 			.then(gmcpClient)
 			.then(mapper)
-			.then(ansi);
+			.then(ansi)
+			.then(new MSPProcessor())
+			.then(media);
     }
 
 	//-------------------------------------------------------------------
 	public GMCPClient getGMCP() {
 		return gmcpClient;
+	}
+
+	//-------------------------------------------------------------------
+	public MediaPlayerProcessor getMediaPlayer() {
+		return media;
 	}
 
 	//-------------------------------------------------------------------
@@ -160,10 +171,12 @@ public class MUDSession implements MUDEventProcessor {
     private void configureMUDDown(MUDConnection connection) {
     	ClientMUDDownParser mudDownReceiver = new ClientMUDDownParser();
     	mapper = new MUDMapperProcessor();
+		media = new MediaPlayerProcessor(this);
     	pipeline
     		.then(connection)
     		.then(mudDownReceiver)
-    		.then(mapper);
+    		.then(mapper)
+    		.then(media);
     }
 
 //	//-------------------------------------------------------------------
@@ -260,12 +273,6 @@ public class MUDSession implements MUDEventProcessor {
 //		mxpFilter = new MXPInputStreamFilter(mxp);
 //		telnet.addListener( (TelnetListener)mxpFilter);
 //		streamFromMUD.addFilter(mxpFilter);
-	}
-	
-	//-------------------------------------------------------------------
-	private void setupMSP() {
-//		telnet.add(new MUDSoundProtocolOption(CommunicationRole.CLIENT));
-//		console.getReadBuffer().addReadBufferHandler(new MSPHandler(this));
 	}
 	
 	//-------------------------------------------------------------------
@@ -486,6 +493,7 @@ public class MUDSession implements MUDEventProcessor {
 			}
 			if (translator != null) translator.onConnectionLost();
 			if (tts != null) tts.onConnectionLost();
+			if (media != null) media.close();
 		} catch (Exception e) {
 			logger.log(Level.WARNING, "Error closing session: {0}", e.getMessage());
 		}

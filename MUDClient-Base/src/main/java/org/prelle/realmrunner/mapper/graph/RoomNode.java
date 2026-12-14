@@ -8,6 +8,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Represents a single room node in the MUD world map graph.
@@ -27,6 +29,11 @@ public class RoomNode {
     private final Map<Direction, ExitLink> exits = new EnumMap<>(Direction.class);
     private final List<ExitLink> customExits = new ArrayList<>();
     private final Map<String, Object> attributes = new HashMap<>();
+    /**
+     * Other identifiers the server uses for this room (e.g. a numeric "num"
+     * besides a path-like "id"). Resolved by {@link MapGraph#getRoom(String)}.
+     */
+    private final Set<String> aliases = ConcurrentHashMap.newKeySet();
 
     //-------------------------------------------------------------------
     public RoomNode() {
@@ -42,6 +49,23 @@ public class RoomNode {
         this.id = id;
         this.name = name;
         this.coord = coord;
+    }
+
+    //-------------------------------------------------------------------
+    /** Use {@link MapGraph#addAlias(RoomNode, String)} for rooms already in a graph */
+    public void addAlias(String alias) {
+        if (alias != null && !alias.isBlank() && !alias.equals(id)) {
+            aliases.add(alias);
+        }
+    }
+
+    public Set<String> getAliases() {
+        return Collections.unmodifiableSet(aliases);
+    }
+
+    /** @return TRUE if the id or one of the aliases matches */
+    public boolean isKnownAs(String key) {
+        return key != null && (key.equals(id) || aliases.contains(key));
     }
 
     //-------------------------------------------------------------------

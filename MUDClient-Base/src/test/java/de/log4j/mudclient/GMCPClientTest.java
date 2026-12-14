@@ -15,6 +15,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.prelle.mud4j.gmcp.Char.Vitals;
 import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay;
+import org.prelle.realmrunner.media.MediaType;
+import org.prelle.realmrunner.media.PlayMediaEvent;
 import org.prelle.mud4j.gmcp.Core.Hello;
 import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPHandler;
@@ -161,6 +163,15 @@ public class GMCPClientTest implements TelnetConstants {
 		assertNotNull(receivedMedia.get(), "ClientMediaPlay should have been received");
 		assertEquals("tavern_theme", receivedMedia.get().getName());
 		assertEquals("https://example.com/audio/tavern.ogg", receivedMedia.get().getUrl());
+		PlayMediaEvent playEvent = downstreamEvents.stream()
+			.filter(PlayMediaEvent.class::isInstance)
+			.map(PlayMediaEvent.class::cast)
+			.findFirst().orElse(null);
+		assertNotNull(playEvent, "Client.Media.Play should have been converted to PlayMediaEvent");
+		assertEquals("tavern_theme", playEvent.name());
+		assertEquals("https://example.com/audio/tavern.ogg", playEvent.url());
+		assertEquals(MediaType.SOUND, playEvent.type());
+		assertEquals(PlayMediaEvent.DEFAULT_VOLUME, playEvent.volume());
 
 		// 4. Send mudstd.resources.definitions subnegotiation
 		byte[] rsrcDefMsg = buildSubnegotiation(GMCPHandler.CODE, "mudstd.resources.definitions [{\"id\":\"hp\",\"label\":\"Trefferpunkte\",\"abbrev\":\"TP\",\"color\":\"#ff0000\"},{\"id\":\"mana\",\"label\":\"Astralenergie\",\"abbrev\":\"AE\",\"color\":\"#0000ff\"}]");

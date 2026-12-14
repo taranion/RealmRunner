@@ -14,6 +14,7 @@ import org.prelle.realmrunner.mapper.graph.ExitLink;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.realmrunner.mapper.graph.MapGraphListener;
 import org.prelle.realmrunner.mapper.graph.RoomNode;
+import org.prelle.realmrunner.mapper.graph.RoomOccupant;
 
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -81,6 +82,8 @@ public class MapView extends StackPane {
     // HUD overlays
     private final Label lblStatus;
     private final Label lblHover;
+    /** Time and weather, if the server reports it (MudForge.Map.Env) */
+    private final Label lblEnv;
     private final Button btnZoomIn;
     private final Button btnZoomOut;
     private final Button btnCenter;
@@ -161,6 +164,11 @@ public class MapView extends StackPane {
         lblHover.getStyleClass().add("map-hover-label");
         lblHover.setVisible(false);
 
+        lblEnv = new Label();
+        lblEnv.getStyleClass().add("map-hud-label");
+        lblEnv.setVisible(false);
+        lblEnv.setManaged(false);
+
         // HUD Buttons
         btnZoomIn = createHudButton("+", "Zoom In", _ -> adjustZoom(1.2));
         btnZoomOut = createHudButton("-", "Zoom Out", _ -> adjustZoom(0.83));
@@ -184,7 +192,11 @@ public class MapView extends StackPane {
         StackPane.setAlignment(lblStatus, Pos.BOTTOM_LEFT);
         StackPane.setMargin(lblStatus, new Insets(6));
 
-        getChildren().addAll(canvas, hudTop, lblStatus);
+        // Top left: the bottom edge is taken by the status line, top right by the buttons
+        StackPane.setAlignment(lblEnv, Pos.TOP_LEFT);
+        StackPane.setMargin(lblEnv, new Insets(6));
+
+        getChildren().addAll(canvas, hudTop, lblStatus, lblEnv);
 
         initInteractivity();
         setMapGraph(graph);
@@ -246,11 +258,16 @@ public class MapView extends StackPane {
                     String zoneNote = (activeZone != null && hoveredRoom.getZone() != null && !activeZone.equals(hoveredRoom.getZone()))
                             ? " [Zone " + hoveredRoom.getZone() + " - Outside]"
                             : "";
-                    lblHover.setText(String.format("[%s] %s (%s)%s",
+                    List<RoomOccupant> occupants = hoveredRoom.getAttribute(RoomOccupant.ATTRIBUTE);
+                    String who = (occupants == null || occupants.isEmpty()) ? ""
+                            : "\n" + occupants.stream().map(RoomOccupant::name).collect(java.util.stream.Collectors.joining(", "));
+                    String kind = hoveredRoom.getAttribute(RoomOccupant.ATTRIBUTE_KIND);
+                    lblHover.setText(String.format("[%s] %s (%s)%s%s%s",
                             hoveredRoom.getId(),
                             hoveredRoom.getName() != null ? hoveredRoom.getName() : "Unknown",
                             hoveredRoom.getTerrain() != null ? hoveredRoom.getTerrain() : "",
-                            zoneNote));
+                            kind != null ? " \u2013 " + kind : "",
+                            zoneNote, who));
                     lblHover.setVisible(true);
                 } else {
                     lblHover.setVisible(false);
@@ -467,7 +484,7 @@ public class MapView extends StackPane {
                 }
 
                 RoomNode target = graph.getRoom(link.getToRoomId());
-                if (target == null) continue;
+                if (target == null || target.getCoord() == null) continue;
 
                 // Same floor connection
                 if (target.getCoord().z() == currentZ.get()) {
@@ -510,7 +527,58 @@ public class MapView extends StackPane {
             }
 
             drawRoom(gc, room, rx, ry, roomPixelSize, cornerRadius, z);
+            drawOccupants(gc, room, rx, ry, roomPixelSize, z);
         }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Small colored dots along the bottom edge of a room for creatures and
+     * players reported by the server. Bosses are drawn larger.
+     */
+    private void drawOccupants(GraphicsContext gc, RoomNode room, double rx, double ry, double size, double z) {
+        List<RoomOccupant> occupants = room.getAttribute(RoomOccupant.ATTRIBUTE);
+        if (occupants == null || occupants.isEmpty()) return;
+        boolean dark = MUDClientMain.isDarkMode();
+        int max = 5;
+        double dot = Math.max(3.0, 4.0 * z);
+        double gap = dot * 0.4;
+        int count = Math.min(occupants.size(), max);
+        double total = count * dot + (count - 1) * gap;
+        double x = rx - total / 2.0;
+        double y = ry + size / 2.0 - dot * 0.6;
+        gc.save();
+        for (int i = 0; i < count; i++) {
+            RoomOccupant o = occupants.get(i);
+            double d = o.boss() ? dot * 1.5 : dot;
+            gc.setFill(switch (o.kind()) {
+                case GROUP    -> dark ? Color.web("#3fb950") : Color.web("#1a7f37");
+                case PLAYER   -> dark ? Color.web("#58a6ff") : Color.web("#0969da");
+                case HOSTILE  -> dark ? Color.web("#f85149") : Color.web("#cf222e");
+                case SHOP     -> dark ? Color.web("#d29922") : Color.web("#9a6700");
+                case CREATURE -> dark ? Color.web("#c9d1d9") : Color.web("#57606a");
+            });
+            gc.fillOval(x + (dot - d) / 2.0, y - (d - dot) / 2.0, d, d);
+            x += dot + gap;
+        }
+        if (occupants.size() > max) {
+            gc.setFill(dark ? Color.web("#c9d1d9") : Color.web("#57606a"));
+            gc.setFont(javafx.scene.text.Font.font(Math.max(8, 8 * z)));
+            gc.fillText("+" + (occupants.size() - max), x, y + dot);
+        }
+        gc.restore();
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Show time and weather in the map corner
+     * @param text Text to show, or NULL to hide
+     */
+    public void setEnvironment(String text) {
+        boolean show = text != null && !text.isBlank();
+        lblEnv.setText(show ? text : "");
+        lblEnv.setVisible(show);
+        lblEnv.setManaged(show);
     }
 
     //-------------------------------------------------------------------

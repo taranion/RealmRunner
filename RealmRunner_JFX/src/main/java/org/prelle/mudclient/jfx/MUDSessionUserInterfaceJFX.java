@@ -52,6 +52,8 @@ import org.prelle.mudevents.game.ChannelDefinitionsEvent;
 import org.prelle.mudevents.game.ChannelMessageEvent;
 import org.prelle.mudevents.game.EntityListAddEvent;
 import org.prelle.mudevents.game.EntityListEvent;
+import org.prelle.mudevents.game.QuestListEvent;
+import org.prelle.realmrunner.gmcp.CharTraitsEvent;
 import org.prelle.mudevents.game.EntityListRemoveEvent;
 import org.prelle.mudevents.game.EntityListScope;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
@@ -120,22 +122,31 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private EntitiesView inventoryView;
 	private TabPane rightTabs;
 	private Tab tabInventory;
+	private EntitiesView equipmentView;
+	private Tab tabEquipment;
+	private QuestView questView;
+	private Tab tabQuests;
+	private CharTraitsView statsView;
+	private Tab tabStats;
+	private CharTraitsView skillsView;
+	private Tab tabSkills;
 	private VBox mapLayout;
 	private HBox layout;
 	
 	private final Map<String, Double> maxVitals = new ConcurrentHashMap<>();
 	private volatile Vitals lastVitals;
 	
-	private BooleanProperty channelsANSIColor = new SimpleBooleanProperty(true);
+	/** If TRUE, ANSI colors are removed from channel messages. Default: show colors */
+	private BooleanProperty channelsStripANSI = new SimpleBooleanProperty(false);
 
 	//-------------------------------------------------------------------
 	public ReadOnlyBooleanProperty channelsStripANSIProperty() {
-		return channelsANSIColor;
+		return channelsStripANSI;
 	}
 
 	//-------------------------------------------------------------------
 	public boolean isStripANSIFromChannels() {
-		return channelsANSIColor.get();
+		return channelsStripANSI.get();
 	}
 
 	private List<HistoryEntry> history;
@@ -230,6 +241,21 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
         rightTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
         tabInventory = new Tab("Inventory", inventoryView);
         rightTabs.getTabs().add(tabInventory);
+
+        // Added dynamically next to the inventory, as soon as equipment data arrives
+        equipmentView = new EntitiesView();
+        equipmentView.setEmptyPlaceholderText("Nothing equipped.");
+        tabEquipment = new Tab("Equipment", equipmentView);
+
+        // Added dynamically, as soon as quest data arrives
+        questView = new QuestView();
+        tabQuests = new Tab("Quests", questView);
+
+        // Added dynamically, as soon as mudstd.char.stats / skills data arrives
+        statsView = new CharTraitsView("No stats.");
+        tabStats = new Tab("Stats", statsView);
+        skillsView = new CharTraitsView("No skills.");
+        tabSkills = new Tab("Skills", skillsView);
 	}
 	
 	//-------------------------------------------------------------------
@@ -380,6 +406,21 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 				}
 			});
 		}
+		if (equipmentView != null) {
+			equipmentView.setCommandSender(text -> {
+				if (session != null) {
+					session.sendUserInput(text);
+				}
+			});
+		}
+
+		if (questView != null) {
+			questView.setCommandSender(text -> {
+				if (session != null) {
+					session.sendUserInput(text);
+				}
+			});
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -465,6 +506,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		} else if (event instanceof EntityListRemoveEvent entityRemEv) {
 			onEntityListRemove(entityRemEv);
 			return List.of();
+		} else if (event instanceof QuestListEvent questListEv) {
+			onQuestList(questListEv);
+			return List.of();
+		} else if (event instanceof CharTraitsEvent traitsEv) {
+			onCharTraits(traitsEv);
+			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
 			return List.of();
@@ -485,6 +532,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		switch (gmcpCommand) {
 		case Vitals vitals -> onGmcpVitals(vitals);
 		case MaxStats maxStats -> onGmcpMaxStats(maxStats);
+		case org.prelle.mud4j.gmcp.Char.Status status -> onGmcpStatus(status);
+		case org.prelle.mud4j.gmcp.mudforge.MudForgeMapEnv env -> onMudForgeEnv(env);
 		case AardwolfChannel comm -> onCommChannel(comm);
 		case WebviewOpen webOpen -> onWebViewOpen(webOpen);
 		case WebviewClose webClose -> onWebViewClose(webClose);
@@ -795,12 +844,45 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		return result.stream().limit(3).toList();
 	}
 
+	private final static String[] MUDFORGE_SKY  = {"clear", "cloudy", "rain", "storm", "snow", "fog"};
+	private final static String[] MUDFORGE_WIND = {"calm", "breeze", "gusty", "windy", "gale", "storm"};
+
+	/**
+	 * MudForge.Map.Env: time and weather, shown in the map corner,
+	 * e.g. "18:00 · dusk · clear · breeze"
+	 */
+	private void onMudForgeEnv(org.prelle.mud4j.gmcp.mudforge.MudForgeMapEnv env) {
+		if (env == null || env.getHour() < 0 || env.getHour() > 23) return;
+		int h = env.getHour();
+		String light = (h >= 7 && h <= 17) ? "day" : (h == 6) ? "dawn" : (h == 18) ? "dusk" : "night";
+		int sky = env.getSky();
+		int wind = env.getWind();
+		String text = String.format("%02d:00 \u00b7 %s \u00b7 %s \u00b7 %s", h, light,
+				(sky >= 0 && sky < MUDFORGE_SKY.length) ? MUDFORGE_SKY[sky] : MUDFORGE_SKY[1],
+				(wind >= 0 && wind < MUDFORGE_WIND.length) ? MUDFORGE_WIND[wind] : "");
+		Platform.runLater(() -> {
+			if (mapView != null) mapView.setEnvironment(text);
+		});
+	}
+
+	/**
+	 * Aardwolf-style MUDs report the opponent flat in Char.Status ("enemy", "enemypct")
+	 */
+	private void onGmcpStatus(org.prelle.mud4j.gmcp.Char.Status status) {
+		if (status == null || !FoeInfo.hasEnemyData(status)) return;
+		FoeInfo foe = FoeInfo.fromStatus(status);
+		Platform.runLater(() -> foeBar.update(foe));
+	}
+
 	private void onGmcpVitals(Vitals vitals) {
 		if (vitals == null) return;
 		this.lastVitals = vitals;
-		// Opponent as reported by some MUDs inside Char.Vitals
-		FoeInfo foe = FoeInfo.fromVitals(vitals);
-		Platform.runLater(() -> foeBar.update(foe));
+		// Opponent as reported by some MUDs inside Char.Vitals - only if the
+		// package carries such data, to not hide an opponent known from Char.Status
+		if (FoeInfo.hasFoeData(vitals)) {
+			FoeInfo foe = FoeInfo.fromVitals(vitals);
+			Platform.runLater(() -> foeBar.update(foe));
+		}
 		List<ParsedVital> parsedList = parseVitals(vitals);
 		if (parsedList.isEmpty()) return;
 
@@ -896,7 +978,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		if (comm == null || comm.getChan() == null) {
 			return;
 		}
-		onChannelMessage(new ChannelMessageEvent(comm.getChan(), comm.getPlayer(), comm.getDisplayText()));
+		onChannelMessage(new ChannelMessageEvent(comm.getChan(), comm.getPlayer(), org.prelle.realmrunner.gmcp.InlineColorCodes.toAnsi(comm.getDisplayText())));
 	}
 
 	//-------------------------------------------------------------------
@@ -910,6 +992,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			if (inventoryView != null) {
 				inventoryView.handleEntityList(event);
 			}
+		} else if (event.scope() == EntityListScope.EQUIPMENT) {
+			ensureEquipmentTab();
+			equipmentView.handleEntityList(event);
 		}
 	}
 
@@ -924,6 +1009,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			if (inventoryView != null) {
 				inventoryView.handleEntityAdd(event);
 			}
+		} else if (event.scope() == EntityListScope.EQUIPMENT) {
+			ensureEquipmentTab();
+			equipmentView.handleEntityAdd(event);
 		}
 	}
 
@@ -938,7 +1026,67 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			if (inventoryView != null) {
 				inventoryView.handleEntityRemove(event);
 			}
+		} else if (event.scope() == EntityListScope.EQUIPMENT) {
+			equipmentView.handleEntityRemove(event);
 		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Show the equipment tab directly after the inventory tab, without
+	 * stealing the focus
+	 */
+	private void ensureEquipmentTab() {
+		Platform.runLater(() -> {
+			if (!rightTabs.getTabs().contains(tabEquipment)) {
+				int idx = rightTabs.getTabs().indexOf(tabInventory);
+				rightTabs.getTabs().add(idx < 0 ? rightTabs.getTabs().size() : idx + 1, tabEquipment);
+			}
+		});
+	}
+
+	//-------------------------------------------------------------------
+	public EntitiesView getEquipmentView() {
+		return equipmentView;
+	}
+
+	//-------------------------------------------------------------------
+	private void onQuestList(QuestListEvent event) {
+		logger.log(Level.DEBUG, "onQuestList: count={0}", event.quests().size());
+		Platform.runLater(() -> {
+			if (!rightTabs.getTabs().contains(tabQuests)) {
+				// First quest data: add the tab at the front and focus it (like Tilemap)
+				rightTabs.getTabs().add(0, tabQuests);
+				rightTabs.getSelectionModel().select(tabQuests);
+			}
+			questView.handleQuestList(event);
+		});
+	}
+
+	//-------------------------------------------------------------------
+	private void onCharTraits(CharTraitsEvent event) {
+		logger.log(Level.DEBUG, "onCharTraits: kind={0}, count={1}", event.kind(), event.traits().size());
+		boolean isStats = event.kind() == CharTraitsEvent.Kind.STATS;
+		Tab tab = isStats ? tabStats : tabSkills;
+		Platform.runLater(() -> {
+			if (event.definition() != null && !rightTabs.getTabs().contains(tab)) {
+				// First definition: add the tab at the front and focus it (like Tilemap)
+				rightTabs.getTabs().add(0, tab);
+				rightTabs.getSelectionModel().select(tab);
+			}
+			if (isStats) {
+				statsView.handleTraits(event);
+				// Skills show the stats they are based on
+				skillsView.setStats(event);
+			} else {
+				skillsView.handleTraits(event);
+			}
+		});
+	}
+
+	//-------------------------------------------------------------------
+	public QuestView getQuestView() {
+		return questView;
 	}
 
 	//-------------------------------------------------------------------

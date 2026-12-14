@@ -212,6 +212,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             msdpDraft.clear();
         }
         worldMap.clear();
+        mudForgeEntities.clear();
         lastZoneId = null;
         lastRoomId = null;
         pendingDirection = null;
@@ -637,11 +638,41 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             return handleNukeFireMap(localMap);
         } else if (cmd instanceof RoomInfo roomInfo) {
             gmcpRoomInfoReceived = true;
-            return handleRoomInfo(roomInfo);
+            MapUpdateEvent upd = handleRoomInfo(roomInfo);
+            // Rooms just created may already have MudForge occupants
+            if (upd != null && mudForgeEntities.isActive()) {
+                org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.updateOccupants(
+                        worldMap.getCurrentZoneGraph(), mudForgeEntities, mudForgeEntities.occupiedRooms());
+            }
+            return upd;
         } else if (cmd instanceof RoomMap roomMap) {
             return handleRoomMap(roomMap);
+        } else if (cmd instanceof org.prelle.mud4j.gmcp.mudforge.MudForgeMapView view) {
+            return handleMudForge(mudForgeEntities.apply(view), view.getDoors(), view.getKinds());
+        } else if (cmd instanceof org.prelle.mud4j.gmcp.mudforge.MudForgeMapUpdate upd) {
+            return handleMudForge(mudForgeEntities.apply(upd), upd.getDoors(), upd.getKinds());
         }
         return null;
+    }
+
+    //-------------------------------------------------------------------
+    private final org.prelle.realmrunner.gmcp.MudForgeEntityTracker mudForgeEntities = new org.prelle.realmrunner.gmcp.MudForgeEntityTracker();
+
+    //-------------------------------------------------------------------
+    /**
+     * MudForge.Map.View/Update: creatures and players per room, doors, room kinds
+     */
+    private MapUpdateEvent handleMudForge(java.util.Set<Integer> changedRooms,
+            java.util.List<org.prelle.mud4j.gmcp.mudforge.MudForgeDoors> doors,
+            java.util.List<org.prelle.mud4j.gmcp.mudforge.MudForgeRoomKind> kinds) {
+        MapGraph graph = worldMap.getCurrentZoneGraph();
+        if (graph == null) {
+            return null;
+        }
+        org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.updateOccupants(graph, mudForgeEntities, changedRooms);
+        org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.applyDoors(graph, doors);
+        org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.applyKinds(graph, kinds);
+        return new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null);
     }
 
     //-------------------------------------------------------------------

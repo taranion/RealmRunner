@@ -1,8 +1,8 @@
 package de.log4j.mudclient;
 
-import org.prelle.realmrunner.network.MSPHandler;
-import org.prelle.realmrunner.network.SoundManager.PlayCommand;
-import org.prelle.realmrunner.network.SoundManager.SoundType;
+import org.prelle.realmrunner.media.MSPProcessor;
+import org.prelle.realmrunner.media.MediaType;
+import org.prelle.realmrunner.media.PlayMediaEvent;
 
 public class MSPParserTest {
 
@@ -25,9 +25,9 @@ public class MSPParserTest {
 		};
 
 		for (String ex : examples) {
-			PlayCommand cmd = MSPHandler.parse(SoundType.SOUND, ex);
+			PlayMediaEvent cmd = MSPProcessor.parse(MediaType.SOUND, ex, null);
 			System.out.println("Line: " + ex);
-			System.out.println(" -> fn=" + cmd.filename + ", V=" + cmd.volume + ", L=" + cmd.loops + ", P=" + cmd.priority + ", C=" + cmd.cont + ", T=" + cmd.type + ", U=" + cmd.fullUrl);
+			System.out.println(" -> " + cmd);
 		}
 	}
 

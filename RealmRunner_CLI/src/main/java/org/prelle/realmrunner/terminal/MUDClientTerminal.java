@@ -40,8 +40,6 @@ import org.prelle.ansi.commands.SetLeftAndRightMargin;
 import org.prelle.ansi.commands.SetTopAndBottomMargin;
 import org.prelle.mud4j.gmcp.Char.Stats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
-import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay;
-import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaStop;
 import org.prelle.mud4j.gmcp.Room.RoomInfo;
 import org.prelle.mud4j.gmcp.beip.BeipTilemapData;
 import org.prelle.mud4j.gmcp.beip.BeipTilemapDef;
@@ -74,7 +72,6 @@ import com.graphicmud.GMLoggerFinder;
 import com.graphicmud.symbol.SymbolSet;
 import com.graphicmud.symbol.TileGraphicService;
 
-import javazoom.jl.player.Player;
 
 /**
  *
@@ -105,8 +102,6 @@ public class MUDClientTerminal implements LineBufferListener,
 	private int terminalWidth, terminalHeight;
 	private ANSIOutputConfig terminalConfig;
 
-	private Player player;
-	private Thread playerThread;
 
 	private Map<String, BeipTilemapDef> mapsByID = new HashMap<>();
 	private Map<String, SymbolSet> setsByID = new HashMap<>();
@@ -132,7 +127,7 @@ public class MUDClientTerminal implements LineBufferListener,
 //		readConfig();
 //		logger.log(Level.DEBUG, "Configure file manager");
 //		DataFileManager.configure(mainConfig);
-//		sound = new JLayerSoundManager();
+//		sound = new JavaSoundManager();
 //
 //		AbstractConfig activeConfig = mainConfig;
 //		if (world!=null) {
@@ -629,68 +624,6 @@ public class MUDClientTerminal implements LineBufferListener,
 //			}
 //		}
 //	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.Client.GMCPClientMediaListener#gmcpReceivedClientMedia(org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay)
-	 */
-	@Override
-	public void gmcpReceivedClientMedia(ClientMediaPlay play) {
-		logger.log(Level.INFO, "Play {0} from {1}  {2} times",play.name, play.url, play.loops);
-		String filename = play.name.replace(" ","%20");
-		String url = play.url+"/"+filename;
-		logger.log(Level.INFO, "-1-> "+url);
-		URI uri = URI.create(url);
-		logger.log(Level.INFO, "-2-> "+uri);
-
-//		HttpClient client = HttpClient.newBuilder().build();
-//		HttpRequest request = HttpRequest.newBuilder(uri)
-//				.GET()
-//				.header("User-Agent", "MUDClient")
-//				.build();
-		try {
-			Path filePath = DataFileManager.downloadFileTo(session,play.name, uri);
-			logger.log(Level.INFO, "Filepath = "+filePath);
-			if (player!=null && !player.isComplete()) {
-				player.close();
-			}
-			if (filePath!=null) {
-				playerThread = new Thread( () -> {
-					int loop = play.loops;
-					try {
-						do {
-							logger.log(Level.INFO, "Start playing");
-							FileInputStream fin = new FileInputStream(filePath.toFile());
-							player = new Player(fin);
-							player.play();
-							if (loop>0)
-								loop--;
-							fin.close();
-							logger.log(Level.INFO, "Stopped playing, loops left={0}", loop);
-						} while (loop>=0);
-					} catch (Exception e) {
-						logger.log(Level.ERROR, "Error playing",e);
-					}
-				});
-				playerThread.start();
-			}
-		} catch (Exception e) {
-			logger.log(Level.ERROR, "Failed downloading from "+uri+"\n"+e);
-		}
-	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.Client.GMCPClientMediaListener#gmcpReceivedClientMedia(org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay)
-	 */
-	@Override
-	public void gmcpReceivedClientMedia(ClientMediaStop stop) {
-		logger.log(Level.INFO, "Stop {0} with key {1}",stop.name, stop.key);
-		if (player!=null && !player.isComplete()) {
-			player.close();
-		}
-
-	}
 
 //	//-------------------------------------------------------------------
 //	/**

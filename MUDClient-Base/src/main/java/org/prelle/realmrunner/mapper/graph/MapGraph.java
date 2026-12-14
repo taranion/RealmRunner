@@ -16,11 +16,19 @@ public class MapGraph {
 
     private final Map<String, RoomNode> rooms = new ConcurrentHashMap<>();
     private final Map<Coord3D, String> spatialIndex = new ConcurrentHashMap<>();
+    /** Alternative room identifier to primary room id */
+    private final Map<String, String> aliasIndex = new ConcurrentHashMap<>();
     private final List<MapGraphListener> listeners = new CopyOnWriteArrayList<>();
 
     private volatile String currentRoomId;
     private volatile String zoneId;
     private volatile Coord3D zoneAnchor;
+    /**
+     * Factor applied to server-provided Y coordinates. Our grid grows southwards,
+     * most servers grow northwards (-1). Corrected once a north/south move was observed.
+     */
+    private volatile int serverYSign = -1;
+    private volatile boolean serverYSignKnown;
 
     //-------------------------------------------------------------------
     public MapGraph() {
@@ -50,6 +58,57 @@ public class MapGraph {
     }
 
     //-------------------------------------------------------------------
+    public int getServerYSign() {
+        return serverYSign;
+    }
+
+    public boolean isServerYSignKnown() {
+        return serverYSignKnown;
+    }
+
+    public void setServerYSignKnown(boolean known) {
+        this.serverYSignKnown = known;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Mirror all rooms at the X axis, after the Y direction of server
+     * coordinates turned out to be the other way round
+     */
+    public synchronized void flipY() {
+        serverYSign = -serverYSign;
+        spatialIndex.clear();
+        for (RoomNode room : rooms.values()) {
+            Coord3D c = room.getCoord();
+            if (c != null) {
+                c = new Coord3D(c.x(), -c.y(), c.z());
+                room.setCoord(c);
+                spatialIndex.putIfAbsent(c, room.getId());
+            }
+        }
+        for (RoomNode room : rooms.values()) {
+            fireRoomUpdated(room);
+        }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Change the coordinate of a room and keep the spatial index consistent
+     * @param coord New coordinate, or NULL to make the room unplaced
+     */
+    public synchronized void moveRoom(RoomNode room, Coord3D coord) {
+        if (room == null) return;
+        Coord3D old = room.getCoord();
+        if (old != null) {
+            spatialIndex.remove(old, room.getId());
+        }
+        room.setCoord(coord);
+        if (coord != null && rooms.containsKey(room.getId())) {
+            spatialIndex.put(coord, room.getId());
+        }
+    }
+
+    //-------------------------------------------------------------------
     public void addListener(MapGraphListener listener) {
         if (listener != null && !listeners.contains(listener)) {
             listeners.add(listener);
@@ -64,9 +123,96 @@ public class MapGraph {
     }
 
     //-------------------------------------------------------------------
+    /**
+     * @param roomId Primary id or any alias of the room
+     */
     public RoomNode getRoom(String roomId) {
         if (roomId == null) return null;
-        return rooms.get(roomId);
+        RoomNode room = rooms.get(roomId);
+        if (room == null) {
+            String primary = aliasIndex.get(roomId);
+            if (primary != null) {
+                room = rooms.get(primary);
+            }
+        }
+        return room;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * @return The first room known under one of the given ids or aliases, or NULL
+     */
+    public RoomNode findRoom(Collection<String> keys) {
+        if (keys == null) return null;
+        for (String key : keys) {
+            RoomNode room = getRoom(key);
+            if (room != null) return room;
+        }
+        return null;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Register an alternative identifier for a room. If the alias currently
+     * names a different room, that room is merged into this one.
+     */
+    public synchronized void addAlias(RoomNode room, String alias) {
+        if (room == null || alias == null || alias.isBlank() || alias.equals(room.getId())) return;
+        RoomNode other = getRoom(alias);
+        if (other != null && other != room) {
+            mergeInto(room, other);
+            return;
+        }
+        room.addAlias(alias);
+        if (rooms.containsKey(room.getId())) {
+            aliasIndex.put(alias, room.getId());
+        }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Two nodes turned out to be the same room (e.g. one created from a path,
+     * one from a number). Keep the first, move exits, aliases and incoming links.
+     */
+    public synchronized void mergeInto(RoomNode keep, RoomNode drop) {
+        if (keep == null || drop == null || keep == drop) return;
+        String dropId = drop.getId();
+        boolean wasCurrent = dropId.equals(currentRoomId);
+        removeRoom(dropId);
+        // Identity
+        keep.addAlias(dropId);
+        aliasIndex.put(dropId, keep.getId());
+        for (String alias : drop.getAliases()) {
+            keep.addAlias(alias);
+            aliasIndex.put(alias, keep.getId());
+        }
+        // Properties the kept node does not know yet
+        if (keep.getName() == null) keep.setName(drop.getName());
+        if (keep.getZone() == null) keep.setZone(drop.getZone());
+        if (keep.getTerrain() == null) keep.setTerrain(drop.getTerrain());
+        if (keep.getCoord() == null && drop.getCoord() != null) moveRoom(keep, drop.getCoord());
+        if (drop.isVisited()) keep.setVisited(true);
+        // Exits
+        for (ExitLink link : drop.getAllExits()) {
+            if (link.getDirection() != null && link.getDirection() != Direction.OTHER) {
+                ExitLink mine = keep.getExit(link.getDirection());
+                if (mine != null && !mine.isStub()) continue;
+            }
+            link.setFromRoomId(keep.getId());
+            keep.addExit(link);
+        }
+        // Incoming links
+        for (RoomNode room : rooms.values()) {
+            for (ExitLink link : room.getAllExits()) {
+                if (dropId.equals(link.getToRoomId())) {
+                    link.setToRoomId(keep.getId());
+                }
+            }
+        }
+        if (wasCurrent) {
+            setCurrentRoom(keep.getId());
+        }
+        fireRoomUpdated(keep);
     }
 
     //-------------------------------------------------------------------
@@ -134,8 +280,11 @@ public class MapGraph {
             previous.setCurrent(false);
         }
 
+        RoomNode current = (roomId != null) ? getRoom(roomId) : null;
+        if (current != null) {
+            roomId = current.getId();
+        }
         currentRoomId = roomId;
-        RoomNode current = (roomId != null) ? rooms.get(roomId) : null;
         if (current != null) {
             current.setCurrent(true);
             current.setVisited(true);
@@ -154,6 +303,9 @@ public class MapGraph {
         }
         if (room.getCoord() != null) {
             spatialIndex.put(room.getCoord(), room.getId());
+        }
+        for (String alias : room.getAliases()) {
+            aliasIndex.put(alias, room.getId());
         }
 
         if (room.isCurrent()) {
@@ -199,6 +351,7 @@ public class MapGraph {
             if (removed.getCoord() != null) {
                 spatialIndex.remove(removed.getCoord(), roomId);
             }
+            aliasIndex.values().removeIf(roomId::equals);
             if (roomId.equals(currentRoomId)) {
                 setCurrentRoom(null);
             }
@@ -211,6 +364,7 @@ public class MapGraph {
     public void clear() {
         rooms.clear();
         spatialIndex.clear();
+        aliasIndex.clear();
         currentRoomId = null;
         fireGraphCleared();
     }

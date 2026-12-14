@@ -409,15 +409,15 @@ public class MUDDockPane extends BorderPane {
 
         BorderPane card = new BorderPane();
         card.getStyleClass().add("mud-floating-frame");
-        card.setStyle("-fx-background-color: -fx-background; -fx-border-color: -fx-box-border; -fx-border-width: 1; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.6), 12, 0, 0, 3);");
+        card.setStyle("-fx-background-color: -color-bg-default; -fx-border-color: -color-border-default; -fx-border-width: 1; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.6), 12, 0, 0, 3);");
 
         // Title bar
         HBox titleBar = new HBox(8);
         titleBar.setAlignment(Pos.CENTER_LEFT);
-        titleBar.setStyle("-fx-background-color: -fx-accent; -fx-padding: 4 8;");
+        titleBar.setStyle("-fx-background-color: -color-accent-emphasis; -fx-padding: 4 8;");
 
         Label lblTitle = new Label(title != null ? title : "Frame");
-        lblTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: -fx-accent-text;");
+        lblTitle.setStyle("-fx-font-weight: bold; -fx-text-fill: -color-fg-emphasis;");
         HBox.setHgrow(lblTitle, Priority.ALWAYS);
         lblTitle.setMaxWidth(Double.MAX_VALUE);
 

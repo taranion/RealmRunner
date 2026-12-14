@@ -171,3 +171,179 @@
     -fx-padding: 8px 6px;
 }
 
+
+/* Quest Component */
+.quest-view {
+    -fx-background-color: transparent;
+}
+
+.quest-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.quest-scroll > .viewport,
+.quest-list {
+    -fx-background-color: transparent;
+}
+
+.quest-placeholder {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-style: italic;
+    -fx-font-size: 12px;
+    -fx-padding: 8px 6px;
+}
+
+.quest-card {
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-border-width: 1px;
+    -fx-padding: 6px;
+}
+
+.quest-name {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.quest-complete .quest-name,
+.quest-failed .quest-name {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.quest-badge {
+    -fx-font-size: 10px;
+    -fx-padding: 1px 5px;
+    -fx-background-radius: 8px;
+    -fx-border-radius: 8px;
+    -fx-border-width: 1px;
+}
+
+.quest-badge-complete {
+    -fx-text-fill: -color-success-fg;
+    -fx-border-color: -color-success-muted;
+}
+
+.quest-badge-failed {
+    -fx-text-fill: -color-danger-fg;
+    -fx-border-color: -color-danger-muted;
+}
+
+.quest-objective-state {
+    -fx-font-size: 11px;
+    -fx-min-width: 22px;
+    -fx-alignment: center;
+}
+
+.quest-objective-state-done {
+    -fx-text-fill: -color-success-fg;
+}
+
+.quest-objective-state-open {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.quest-objective-desc {
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.quest-objective-desc.quest-objective-done {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.quest-action-btn {
+    -fx-cursor: hand;
+    -fx-font-size: 11px;
+    -fx-padding: 2px 7px;
+}
+
+.quest-group {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-muted;
+    -fx-padding: 6px 2px 0 2px;
+}
+
+.quest-description {
+    -fx-font-size: 11px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+/* Stats and skills (mudstd.char.stats / mudstd.char.skills) */
+.traits-view {
+    -fx-background-color: transparent;
+}
+
+.traits-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.traits-scroll > .viewport,
+.traits-content {
+    -fx-background-color: transparent;
+}
+
+.traits-placeholder {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-style: italic;
+    -fx-font-size: 12px;
+    -fx-padding: 8px 6px;
+}
+
+.traits-group {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-default;
+    -fx-padding: 6px 0 2px 0;
+    -fx-border-color: transparent transparent -color-border-default transparent;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.traits-header {
+    -fx-font-size: 11px;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-weight: bold;
+}
+
+.traits-name,
+.traits-value,
+.traits-stats,
+.traits-extra {
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.traits-stats {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.traits-value {
+    -fx-font-weight: bold;
+}
+
+.traits-mod-up {
+    -fx-text-fill: -color-success-fg;
+}
+
+.traits-mod-down {
+    -fx-text-fill: -color-danger-fg;
+}
+
+.traits-name.traits-unlearned,
+.traits-value.traits-unlearned {
+    -fx-text-fill: -color-fg-subtle;
+    -fx-font-style: italic;
+}
+
+.traits-matrix .traits-cell {
+    -fx-padding: 2px 4px;
+}

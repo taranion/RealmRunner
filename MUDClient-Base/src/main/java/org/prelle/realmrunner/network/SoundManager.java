@@ -3,15 +3,33 @@ package org.prelle.realmrunner.network;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 import lombok.Getter;
 import lombok.Setter;
 
 /**
- *
+ * Plays audio files for MUD sessions. Each client flavor provides its own
+ * implementation (JavaFX, JLayer, ...).
+ * <p>
+ * The SoundManager knows nothing about the protocols the server used to
+ * request media - those are converted into protocol independent events in
+ * the event pipeline and handed over by
+ * {@link org.prelle.realmrunner.media.MediaPlayerProcessor}.
+ * <p>
+ * Rules applied for all implementations:
+ * <ul>
+ *   <li>Only one music track plays per session. Starting another one stops the
+ *       current one.</li>
+ *   <li>A track with a key replaces any other track with the same key.</li>
+ *   <li>If a file is already playing and continuation is requested, it keeps
+ *       playing; otherwise it is restarted.</li>
+ * </ul>
  */
 public abstract class SoundManager {
 
@@ -22,16 +40,21 @@ public abstract class SoundManager {
 		MUSIC
 	}
 
-
 	public static class PlayCommand {
 		public SoundType soundType;
 		public String filename;
+		/** Number of repetitions, -1 for endless */
 		public int loops;
+		/** Volume in percent */
 		public int volume;
 		public int priority;
 		public boolean cont;
+		/** Tag / category */
 		public String type;
+		/** Optional identifier of the track */
+		public String key;
 		public String fullUrl;
+		/** Local file to play */
 		public Path path;
 	}
 
@@ -39,141 +62,140 @@ public abstract class SoundManager {
 	public static class NowPlaying {
 		private SoundType soundType;
 		private String id;
+		private String key;
+		private String tag;
+		private int priority;
 		private Path path;
 		private int remainingLoops;
 		private int originalVolume;
 		/** The item which the underlying player implementation uses to handle the object */
 		private Object mediaPlayerObject;
 	}
-	
+
 	private static SoundManager instance;
-	
-	private static Map<MUDSession, List<NowPlaying>> nowPlaying = new HashMap<>();
+
+	private static final Map<MUDSession, List<NowPlaying>> nowPlaying = new ConcurrentHashMap<>();
+
+	//-------------------------------------------------------------------
+	public SoundManager() {
+		this(true);
+	}
 
 	//-------------------------------------------------------------------
 	/**
+	 * @param register Register as the SoundManager of the application.
+	 *    Use FALSE for helper instances, e.g. fallback players.
 	 */
-	public SoundManager() {
-		SoundManager.instance = this;
+	protected SoundManager(boolean register) {
+		if (register) {
+			SoundManager.instance = this;
+		}
 	}
-	
-	public static SoundManager getInstance() { 
+
+	//-------------------------------------------------------------------
+	public static SoundManager getInstance() {
 		return instance;
 	}
 
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.mud.MUDSoundProtocolListener#mspReceivedCommand(java.lang.String)
-//	 */
-//	@Override
-//	public void mspReceivedCommand(String mspCommand) {
-//		logger.log(Level.WARNING, "TODO: "+mspCommand);
-//		PlayCommand com = convertMSP(mspCommand);
-//		logger.log(Level.WARNING, "com = "+com);
-//		try {
-//			if (com.url!=null) {
-//				logger.log(Level.WARNING, "URI ="+com.url);
-//				URI uri = URI.create(com.url);
-//				Path result = DataFileManager.downloadFileTo(com.filename, uri);
-//				if (result.getFileName().toString().endsWith(".mp3"))
-//					playMP3(result, com.volume);
-//				else
-//					playWav(result, com.volume);
-//			}
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-//	}
+	//-------------------------------------------------------------------
+	private static List<NowPlaying> playing(MUDSession session) {
+		return nowPlaying.computeIfAbsent(session, s -> new CopyOnWriteArrayList<>());
+	}
 
 	//-------------------------------------------------------------------
 	protected static NowPlaying isPlaying(MUDSession session, String id) {
-		if (!nowPlaying.containsKey(session)) return null;
-		return nowPlaying.get(session).stream().filter(item -> item.getId().equals(id)).findFirst().orElse(null);
+		List<NowPlaying> list = nowPlaying.get(session);
+		if (list == null) return null;
+		return list.stream().filter(item -> Objects.equals(item.getId(), id)).findFirst().orElse(null);
 	}
 
 	//-------------------------------------------------------------------
-	public static PlayCommand convertMSP(String mspLine) {
-		if (mspLine == null) return null;
-		SoundType type;
-		if (mspLine.startsWith("!!SOUND(")) {
-			type = SoundType.SOUND;
-		} else if (mspLine.startsWith("!!MUSIC(")) {
-			type = SoundType.MUSIC;
-		} else
-			throw new IllegalArgumentException("Not a valid MSP line: "+mspLine);
-		int openParen = mspLine.indexOf('(');
-		int closeParen = mspLine.lastIndexOf(')');
-		String data = (openParen != -1 && closeParen > openParen) ? mspLine.substring(openParen + 1, closeParen) : "";
-		return MSPHandler.parse(type, data);
+	/**
+	 * Return all media currently playing for the session.
+	 */
+	public static List<NowPlaying> getNowPlaying(MUDSession session) {
+		List<NowPlaying> list = nowPlaying.get(session);
+		return (list == null) ? List.of() : List.copyOf(list);
 	}
 
 	//-------------------------------------------------------------------
-	private static void assignTo(PlayCommand com, Character currentType, StringBuffer collect) {
-		logger.log(Level.DEBUG, "Parse type {0} = {1}", currentType, collect);
-		if (currentType==null) {
-			logger.log(Level.DEBUG, "Parse filename = {0} ", collect);
-			com.filename=collect.toString();
-			collect.delete(0, collect.length());
-		} else {
-			switch (Character.toLowerCase(currentType)) {
-			case 'v': com.volume=Integer.parseInt(collect.toString()); break;
-			case 'l': com.loops=Integer.parseInt(collect.toString()); break;
-			case 'p': com.priority=Integer.parseInt(collect.toString()); break;
-			case 'c': com.cont  = Boolean.parseBoolean( collect.toString()); break;
-			case 't': com.type=collect.toString(); break;
-			case 'u': com.fullUrl =collect.toString(); break;
+	/**
+	 * Implementations stop and release the playing item.
+	 *
+	 * @param command The stop request, may be <code>null</code>
+	 */
+	public abstract void stopInternal(MUDSession session, PlayCommand command, NowPlaying playing);
+
+	//-------------------------------------------------------------------
+	/**
+	 * Stop the file named in the command.
+	 */
+	public void stop(MUDSession session, PlayCommand command) {
+		if (command == null) return;
+		stop(session, item -> Objects.equals(item.getId(), command.filename));
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Stop all media of the session matching the filter.
+	 */
+	public void stop(MUDSession session, Predicate<NowPlaying> filter) {
+		List<NowPlaying> list = nowPlaying.get(session);
+		if (list == null) return;
+		for (NowPlaying item : list) {
+			if (filter.test(item)) {
+				logger.log(Level.DEBUG, "Stop {0}", item.getId());
+				stopInternal(session, null, item);
+				list.remove(item);
 			}
 		}
 	}
 
 	//-------------------------------------------------------------------
-	public abstract void stopInternal(MUDSession session, PlayCommand command, NowPlaying playing);
-
-	//-------------------------------------------------------------------
-	public void stop(MUDSession session, PlayCommand command) {
-		if (command==null) return;
-		if (command.path==null) {
-			logger.log(Level.WARNING, "SoundManager.stop: No path for {0}", command.filename);
-			return;
-		}
-		NowPlaying nowPlayingItem = isPlaying(session, command.filename);
-		if (nowPlayingItem != null) {
-			stopInternal(session, command, nowPlayingItem);
-			nowPlaying.get(session).remove(nowPlayingItem);
-		}
-	}
-
-	//-------------------------------------------------------------------
+	/**
+	 * Implementations start playing the file and return the handle for it,
+	 * or <code>null</code> if it cannot be played. They should call
+	 * {@link #finished(MUDSession, NowPlaying)} once playback ends on its own.
+	 */
 	protected abstract NowPlaying startInternal(MUDSession session, PlayCommand command);
 
 	//-------------------------------------------------------------------
 	public void play(MUDSession session, PlayCommand command) {
-		if (command==null) return;
-		if (command.path==null) {
+		if (command == null) return;
+		if (command.path == null) {
 			logger.log(Level.WARNING, "SoundManager.play: No path for {0}", command.filename);
 			return;
 		}
-		NowPlaying nowPlayingItem = isPlaying(session, command.filename);
-		if (nowPlayingItem != null) {
-			// File is already playing
-			if (command.cont) {
-				// But continuation is requested, so we are done
-				return;
-			} else {
-				// But since it should not be continued, we stop it and start it again
-				stop(session, command);
-			}
+		NowPlaying already = isPlaying(session, command.filename);
+		if (already != null && command.cont) {
+			// Already playing and continuation is requested, so we are done
+			return;
 		}
-		
-		// Okay, we now know that the media must be started.
+		// Stop what this track replaces: the same file, the same key or other music
+		stop(session, item ->
+				Objects.equals(item.getId(), command.filename)
+				|| (command.key != null && command.key.equals(item.getKey()))
+				|| (command.soundType == SoundType.MUSIC && item.getSoundType() == SoundType.MUSIC));
+
 		NowPlaying started = startInternal(session, command);
-		if (started!=null) {
+		if (started != null) {
 			started.setSoundType(command.soundType);
-			if (!nowPlaying.containsKey(session)) {
-				nowPlaying.put(session, new java.util.ArrayList<>());
-			}
-			nowPlaying.get(session).add(started);
+			started.setId(command.filename);
+			started.setKey(command.key);
+			started.setTag(command.type);
+			started.setPriority(command.priority);
+			playing(session).add(started);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Called by implementations when a track ended on its own.
+	 */
+	protected void finished(MUDSession session, NowPlaying item) {
+		List<NowPlaying> list = nowPlaying.get(session);
+		if (list != null) {
+			list.remove(item);
 		}
 	}
 
@@ -183,27 +205,25 @@ public abstract class SoundManager {
 
 	//-------------------------------------------------------------------
 	public void mute(MUDSession session) {
-		if (!nowPlaying.containsKey(session)) return;
-		for (NowPlaying item : nowPlaying.get(session)) {
+		for (NowPlaying item : getNowPlaying(session)) {
 			muteInternal(item);
 		}
 	}
 
 	//-------------------------------------------------------------------
 	public void unmute(MUDSession session) {
-		if (!nowPlaying.containsKey(session)) return;
-		for (NowPlaying item : nowPlaying.get(session)) {
+		for (NowPlaying item : getNowPlaying(session)) {
 			unmuteInternal(item);
 		}
 	}
 
 	//-------------------------------------------------------------------
 	public void close(MUDSession session) {
-		if (!nowPlaying.containsKey(session)) return;
-		for (NowPlaying item : nowPlaying.get(session)) {
+		List<NowPlaying> list = nowPlaying.remove(session);
+		if (list == null) return;
+		for (NowPlaying item : list) {
 			stopInternal(session, null, item);
 		}
-		nowPlaying.remove(session);
 	}
 
 }

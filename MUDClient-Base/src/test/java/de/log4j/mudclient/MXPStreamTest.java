@@ -1,7 +1,8 @@
 package de.log4j.mudclient;
 
-import org.prelle.realmrunner.network.SoundManager;
-import org.prelle.realmrunner.network.SoundManager.PlayCommand;
+import org.prelle.realmrunner.media.MSPProcessor;
+import org.prelle.realmrunner.media.MediaType;
+import org.prelle.realmrunner.media.PlayMediaEvent;
 
 public class MXPStreamTest {
 
@@ -11,9 +12,10 @@ public class MXPStreamTest {
 
 	public static void main(String[] args) {
 		// TODO Auto-generated method stub
-		String msp = "!!SOUND('doors/open.wav' V=30 U='http://www.realmofmagic.org/msp/doors/open.wav')";
+		String msp = "'doors/open.wav' V=30 U='http://www.realmofmagic.org/msp/doors/open.wav'";
 
-		PlayCommand command = SoundManager.convertMSP(msp);
+		PlayMediaEvent command = MSPProcessor.parse(MediaType.SOUND, msp, null);
+		System.out.println(command);
 	}
 
 }

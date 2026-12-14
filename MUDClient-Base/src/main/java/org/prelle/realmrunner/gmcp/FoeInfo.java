@@ -9,6 +9,11 @@ import java.util.Map;
  * </pre>
  * Without an explicit maximum, the foe's health is interpreted as a percentage,
  * since that is how such MUDs show it in the game text.
+ * <p>
+ * Aardwolf-style MUDs send the opponent flat inside <code>Char.Status</code>:
+ * <pre>
+ * char.status {"level":1,"pos":"Fighting","enemy":"a rat","enemypct":75, ...}
+ * </pre>
  *
  * @param name    Name of the opponent
  * @param percent Health in percent (0-100), or NULL if not transmitted or not interpretable
@@ -56,6 +61,44 @@ public record FoeInfo(String name, Double percent, String target) {
 			target = asString(foe.get("target"));
 		}
 		return new FoeInfo(name, percent, target);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @return TRUE if the Char.Vitals map carries opponent information at all -
+	 *   otherwise it must not be used to hide an opponent known from another package
+	 */
+	public static boolean hasFoeData(Map<String, ?> vitals) {
+		return vitals != null && (vitals.containsKey("foe") || vitals.containsKey("incombat"));
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @param status Decoded Char.Status map
+	 * @return TRUE if the map carries the flat Aardwolf-style opponent fields
+	 */
+	public static boolean hasEnemyData(Map<String, ?> status) {
+		return status != null && status.containsKey("enemy");
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @param status Decoded Char.Status map
+	 * @return Opponent, or NULL if <code>enemy</code> is missing or empty
+	 */
+	public static FoeInfo fromStatus(Map<String, ?> status) {
+		if (status == null) {
+			return null;
+		}
+		String name = asString(status.get("enemy"));
+		if (name == null || name.isBlank()) {
+			return null;
+		}
+		Double percent = firstNumber(status, "enemypct", "enemy_pct", "enemyhp");
+		if (percent != null) {
+			percent = Math.max(0.0, Math.min(100.0, percent));
+		}
+		return new FoeInfo(name.trim(), percent, null);
 	}
 
 	//-------------------------------------------------------------------
