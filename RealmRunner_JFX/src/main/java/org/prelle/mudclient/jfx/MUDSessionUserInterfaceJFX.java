@@ -84,6 +84,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 /**
@@ -268,26 +269,30 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Left column
 		// Top should be the map, below should be a list of entities in the room.
 		// Side panels are cards on the themed ground, like the start screen
-		mapTabs.getStyleClass().addAll("rr-card", "panel-card");
+		// TabPaneSkin clips the TabPane to its own bounds, which would cut
+		// off a card's drop shadow. So TabPanes sit inside a card container.
+		StackPane mapCard = new StackPane(mapTabs);
+		StackPane rightCard = new StackPane(rightTabs);
+		mapCard.getStyleClass().addAll("rr-card", "panel-card");
 		roomEntitiesView.getStyleClass().addAll("rr-card", "panel-card");
 		activeEffectsView.getStyleClass().addAll("rr-card", "panel-card");
-		rightTabs.getStyleClass().addAll("rr-card", "panel-card");
-		VBox bxLeft = new VBox(14, mapTabs, roomEntitiesView);
-		mapTabs.setMinHeight(352);
+		rightCard.getStyleClass().addAll("rr-card", "panel-card");
+		VBox bxLeft = new VBox(14, mapCard, roomEntitiesView);
+		mapCard.setMinHeight(352);
 		bxLeft.setMinWidth(352);
 		bxLeft.setPrefWidth(352);
-		VBox.setVgrow(mapTabs, Priority.NEVER);
+		VBox.setVgrow(mapCard, Priority.NEVER);
 		VBox.setVgrow(roomEntitiesView, Priority.ALWAYS);
 		
 		// Right column
 		// Top should be the active effects on the player
 		// Below should be another tab with inventory and quests.
-		VBox bxRight = new VBox(14, activeEffectsView, rightTabs);
+		VBox bxRight = new VBox(14, activeEffectsView, rightCard);
 		activeEffectsView.setMinHeight(352);
 		bxRight.setMinWidth(352);
 		bxRight.setPrefWidth(352);
 		VBox.setVgrow(activeEffectsView, Priority.NEVER);
-		VBox.setVgrow(rightTabs, Priority.ALWAYS);
+		VBox.setVgrow(rightCard, Priority.ALWAYS);
 
 		// Center area (Channel tabs, internal MUDDockPane with frames around console, gauges, tfInput)
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
