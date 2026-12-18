@@ -4,9 +4,15 @@ import java.time.LocalTime;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Predicate;
 
+import org.prelle.ansi.C0Fragment;
+import org.prelle.ansi.PrintableFragment;
+import org.prelle.ansi.commands.SelectGraphicRendition;
 import org.prelle.mudevents.MUDEventProcessor;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.ansi.ANSIEvent;
 
 /**
  * Remembers the last received {@link PipeEvent}s for debugging purposes,
@@ -14,6 +20,9 @@ import org.prelle.mudevents.PipeEvent;
  * <p>
  * The recorder sees the events at the position in the pipeline it has been
  * added to - events consumed by earlier processors are not recorded.
+ * By default normal text (printable text, line breaks and color changes)
+ * is not recorded, see {@link #setFilter(Predicate)}.
+ * <p>
  * It is called from the network thread; listeners must switch to their
  * UI thread themselves.
  */
@@ -21,11 +30,24 @@ public class PipeEventRecorder implements MUDEventProcessor {
 
 	public static final int DEFAULT_CAPACITY = 100;
 
-	/** A recorded event and the time it passed */
-	public record Entry(LocalTime time, PipeEvent event) {}
+	/** Records everything but normal text */
+	public static final Predicate<PipeEvent> WITHOUT_TEXT = event -> !isTextEvent(event);
+	/** Records everything */
+	public static final Predicate<PipeEvent> ALL = event -> true;
+
+	/**
+	 * A recorded event
+	 *
+	 * @param number Increasing number of the recorded event - unique per recorder
+	 * @param time   Time the event passed
+	 * @param event  The event
+	 */
+	public record Entry(long number, LocalTime time, PipeEvent event) {}
 
 	private final int capacity;
 	private final Deque<Entry> entries;
+	private long counter;
+	private volatile Predicate<PipeEvent> filter = WITHOUT_TEXT;
 	private volatile Runnable listener;
 
 	//-------------------------------------------------------------------
@@ -40,6 +62,18 @@ public class PipeEventRecorder implements MUDEventProcessor {
 	}
 
 	//-------------------------------------------------------------------
+	/**
+	 * @return TRUE for events that only carry normal text: printable text,
+	 *    control characters like line breaks and color/style changes
+	 */
+	public static boolean isTextEvent(PipeEvent event) {
+		return event instanceof ANSIEvent ansi
+				&& (ansi.getFragment() instanceof PrintableFragment
+						|| ansi.getFragment() instanceof C0Fragment
+						|| ansi.getFragment() instanceof SelectGraphicRendition);
+	}
+
+	//-------------------------------------------------------------------
 	@Override
 	public String getName() {
 		return "Recorder";
@@ -48,17 +82,24 @@ public class PipeEventRecorder implements MUDEventProcessor {
 	//-------------------------------------------------------------------
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		synchronized (entries) {
-			if (entries.size() >= capacity) {
-				entries.removeFirst();
+		if (filter.test(event)) {
+			synchronized (entries) {
+				if (entries.size() >= capacity) {
+					entries.removeFirst();
+				}
+				entries.addLast(new Entry(++counter, LocalTime.now(), event));
 			}
-			entries.addLast(new Entry(LocalTime.now(), event));
+			notifyListener();
 		}
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	private void notifyListener() {
 		Runnable l = listener;
 		if (l != null) {
 			l.run();
 		}
-		return List.of(event);
 	}
 
 	//-------------------------------------------------------------------
@@ -69,6 +110,21 @@ public class PipeEventRecorder implements MUDEventProcessor {
 		synchronized (entries) {
 			return List.copyOf(entries);
 		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Decide which events are recorded. Already recorded events that don't
+	 * match the new filter are removed.
+	 *
+	 * @param filter e.g. {@link #WITHOUT_TEXT} or {@link #ALL}
+	 */
+	public void setFilter(Predicate<PipeEvent> filter) {
+		this.filter = Objects.requireNonNull(filter);
+		synchronized (entries) {
+			entries.removeIf(entry -> !filter.test(entry.event()));
+		}
+		notifyListener();
 	}
 
 	//-------------------------------------------------------------------

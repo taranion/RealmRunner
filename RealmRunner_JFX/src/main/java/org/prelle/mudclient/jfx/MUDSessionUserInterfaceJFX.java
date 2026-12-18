@@ -16,8 +16,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.time.format.DateTimeFormatter;
 import java.util.stream.Collectors;
 
 import org.prelle.ghostty.GhosttyTerminalView;
@@ -65,7 +63,6 @@ import org.prelle.realmrunner.network.ConnectionLostEvent;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MUDSessionUserInterface;
-import org.prelle.realmrunner.debug.PipeEventRecorder;
 import org.prelle.realmrunner.mxp.MXPDefinitionsEvent;
 import org.prelle.realmrunner.mxp.MXPLinkEvent;
 import org.prelle.telnet.protocol.OptionStateEvent;
@@ -107,14 +104,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private Tab tabSettings;
 	private Tab tabMXP;
 	private Tab tabDebug;
-	/** Lines of the debug tab - one per recorded event */
-	private VBox debugLines;
-	private ScrollPane debugScroll;
-	/** TRUE while an update of the debug tab is waiting for the FX thread */
-	private final AtomicBoolean debugRefreshPending = new AtomicBoolean();
-	private static final DateTimeFormatter DEBUG_TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
-	/** Shorten very long events in the debug tab */
-	private static final int DEBUG_MAX_TEXT = 500;
+	private DebugEventView debugView;
 	
 	
 	private TabPane channelTabs;
@@ -337,14 +327,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		tabMXP = new Tab("MXP", mxpArea);
 
 		// Debug tab: last received pipeline events
-		debugLines = new VBox(2);
-		debugLines.setPadding(new Insets(6, 8, 6, 8));
-		debugScroll = new ScrollPane(debugLines);
-		debugScroll.setFitToWidth(true);
-		tabDebug = new Tab("Debug", debugScroll);
-		tabDebug.setOnSelectionChanged(_ -> {
-			if (tabDebug.isSelected()) refreshDebugTab();
-		});
+		debugView = new DebugEventView();
+		tabDebug = new Tab("Debug", debugView);
+		tabDebug.setOnSelectionChanged(_ -> debugView.setShowing(tabDebug.isSelected()));
 		
 		sessionTabs.getTabs().addAll(tabPlay, tabSettings, tabDebug);
 		sessionTabs.setMaxHeight(Double.MAX_VALUE);
@@ -398,7 +383,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		console.connectWith( this.session.getPipeline() );
 		
 		showMXPDefinitions(value.getMXPDefinitions());
-		value.getRecorder().setListener(this::scheduleDebugRefresh);
+		debugView.setRecorder(value.getRecorder());
 
 		if (frameManager != null) {
 			frameManager.setSessionHandlers(
@@ -489,69 +474,6 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		}
 	}
 
-	//-------------------------------------------------------------------
-	/**
-	 * Called from the network thread for every recorded event. Collapses
-	 * many events into one update of the FX thread.
-	 */
-	private void scheduleDebugRefresh() {
-		if (debugRefreshPending.compareAndSet(false, true)) {
-			Platform.runLater(() -> {
-				debugRefreshPending.set(false);
-				if (tabDebug.isSelected()) {
-					refreshDebugTab();
-				}
-			});
-		}
-	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * Show the last events recorded by the session, newest at the bottom.
-	 */
-	private void refreshDebugTab() {
-		if (session == null) return;
-		boolean atBottom = debugScroll.getVvalue() >= debugScroll.getVmax() - 0.01;
-		List<Label> lines = new ArrayList<>();
-		for (PipeEventRecorder.Entry entry : session.getRecorder().getEntries()) {
-			String text = entry.time().format(DEBUG_TIME)
-					+ "  " + entry.event().getClass().getSimpleName()
-					+ "  " + printable(String.valueOf(entry.event()));
-			Label line = new Label(text);
-			line.setWrapText(true);
-			line.setStyle("-fx-font-family: monospace;");
-			lines.add(line);
-		}
-		debugLines.getChildren().setAll(lines);
-		if (atBottom) {
-			// Follow new events, unless the user scrolled up
-			debugScroll.layout();
-			debugScroll.setVvalue(debugScroll.getVmax());
-		}
-	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * Make control characters visible and shorten long texts.
-	 */
-	private static String printable(String text) {
-		StringBuilder buf = new StringBuilder();
-		for (int i = 0; i < text.length() && buf.length() < DEBUG_MAX_TEXT; i++) {
-			char c = text.charAt(i);
-			switch (c) {
-			case '\u001b' -> buf.append("ESC");
-			case '\r' -> buf.append("\\r");
-			case '\n' -> buf.append("\\n");
-			case '\t' -> buf.append("\\t");
-			default -> {
-				if (c < 0x20 || c == 0x7f) buf.append('^').append((char) (c ^ 0x40));
-				else buf.append(c);
-			}
-			}
-		}
-		if (buf.length() >= DEBUG_MAX_TEXT) buf.append(" …");
-		return buf.toString();
-	}
 	
 	//-------------------------------------------------------------------
 	/**

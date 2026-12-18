@@ -7,7 +7,11 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.prelle.ansi.C0Code;
+import org.prelle.ansi.C0Fragment;
+import org.prelle.ansi.PrintableFragment;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.ansi.ANSIEvent;
 
 /**
  * Tests the ring buffer of {@link PipeEventRecorder}
@@ -40,6 +44,25 @@ public class PipeEventRecorderTest {
 		assertEquals(new Numbered(51), entries.get(0).event());
 		assertEquals(new Numbered(150), entries.get(entries.size() - 1).event());
 		assertEquals(150, calls.get());
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void textEventsAreNotRecordedByDefault() {
+		PipeEventRecorder recorder = new PipeEventRecorder();
+		recorder.onReceiveFromRemote(new ANSIEvent(new PrintableFragment("Hello")));
+		recorder.onReceiveFromRemote(new ANSIEvent(new C0Fragment(C0Code.LF)));
+		recorder.onReceiveFromRemote(new Numbered(1));
+		assertEquals(1, recorder.getEntries().size());
+
+		recorder.setFilter(PipeEventRecorder.ALL);
+		recorder.onReceiveFromRemote(new ANSIEvent(new PrintableFragment("Hello")));
+		assertEquals(2, recorder.getEntries().size());
+
+		// Switching back removes recorded text events
+		recorder.setFilter(PipeEventRecorder.WITHOUT_TEXT);
+		assertEquals(1, recorder.getEntries().size());
+		assertEquals(new Numbered(1), recorder.getEntries().get(0).event());
 	}
 
 }
