@@ -1,5 +1,6 @@
 module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.network;
+	exports org.prelle.realmrunner.debug;
 	exports org.prelle.realmrunner.directory;
 	exports org.prelle.realmrunner.feature.translate;
 	exports org.prelle.realmrunner.feature.tts;
@@ -8,6 +9,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.mapper.graph;
 	exports org.prelle.realmrunner.mapper.mmp;
 	exports org.prelle.realmrunner.media;
+	exports org.prelle.realmrunner.mxp;
 
 	opens org.prelle.realmrunner.mapper.mmp to simple.persist;
 

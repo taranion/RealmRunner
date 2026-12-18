@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.time.format.DateTimeFormatter;
 import java.util.stream.Collectors;
 
 import org.prelle.ghostty.GhosttyTerminalView;
@@ -63,6 +65,10 @@ import org.prelle.realmrunner.network.ConnectionLostEvent;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MUDSessionUserInterface;
+import org.prelle.realmrunner.debug.PipeEventRecorder;
+import org.prelle.realmrunner.mxp.MXPDefinitionsEvent;
+import org.prelle.realmrunner.mxp.MXPLinkEvent;
+import org.prelle.telnet.protocol.OptionStateEvent;
 import org.prelle.telnet.mud.MUDServerStatusProtocol.MSSPDataEvent;
 import org.prelle.terminal.TerminalEmulator;
 
@@ -100,6 +106,15 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private Tab tabPlay;
 	private Tab tabSettings;
 	private Tab tabMXP;
+	private Tab tabDebug;
+	/** Lines of the debug tab - one per recorded event */
+	private VBox debugLines;
+	private ScrollPane debugScroll;
+	/** TRUE while an update of the debug tab is waiting for the FX thread */
+	private final AtomicBoolean debugRefreshPending = new AtomicBoolean();
+	private static final DateTimeFormatter DEBUG_TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
+	/** Shorten very long events in the debug tab */
+	private static final int DEBUG_MAX_TEXT = 500;
 	
 	
 	private TabPane channelTabs;
@@ -320,8 +335,18 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		TextArea mxpArea = new TextArea();
 		mxpArea.setPromptText("No MXP custom tags defined for this session.");
 		tabMXP = new Tab("MXP", mxpArea);
+
+		// Debug tab: last received pipeline events
+		debugLines = new VBox(2);
+		debugLines.setPadding(new Insets(6, 8, 6, 8));
+		debugScroll = new ScrollPane(debugLines);
+		debugScroll.setFitToWidth(true);
+		tabDebug = new Tab("Debug", debugScroll);
+		tabDebug.setOnSelectionChanged(_ -> {
+			if (tabDebug.isSelected()) refreshDebugTab();
+		});
 		
-		sessionTabs.getTabs().addAll(tabPlay, tabSettings);
+		sessionTabs.getTabs().addAll(tabPlay, tabSettings, tabDebug);
 		sessionTabs.setMaxHeight(Double.MAX_VALUE);
 		VBox.setVgrow(sessionTabs, Priority.ALWAYS);
 		
@@ -372,14 +397,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		this.session.setSessionListener( sess -> sessionDetailsChanged(sess) );
 		console.connectWith( this.session.getPipeline() );
 		
-		Optional<String> mxp = value.getMXPDefinitions();
-		if (mxp.isPresent()) {
-			sessionTabs.getTabs().add(tabMXP);
-			TextArea area = (TextArea) tabMXP.getContent();
-			area.setText(mxp.get());
-		} else {
-			sessionTabs.getTabs().remove(tabMXP);
-		}
+		showMXPDefinitions(value.getMXPDefinitions());
+		value.getRecorder().setListener(this::scheduleDebugRefresh);
 
 		if (frameManager != null) {
 			frameManager.setSessionHandlers(
@@ -441,15 +460,97 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private void sessionDetailsChanged(MUDSession sess) {
 		logger.log(Level.TRACE, "ENTER: sessionDetailsChanged");
-		Optional<String> mxp = sess.getMXPDefinitions();
-		if (mxp.isPresent()) {
-			sessionTabs.getTabs().add(tabMXP);
-			TextArea area = (TextArea) tabMXP.getContent();
-			area.setText(mxp.get());
-		} else {
-			sessionTabs.getTabs().remove(tabMXP);
-		}
+		showMXPDefinitions(sess.getMXPDefinitions());
 		logger.log(Level.TRACE, "LEAVE: sessionDetailsChanged");
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Show the custom MXP elements defined by the server in the MXP tab,
+	 * or hide the tab if there are none.
+	 */
+	private void showMXPDefinitions(Optional<String> definitions) {
+		Runnable update = () -> {
+			if (definitions.isPresent() && !definitions.get().isBlank()) {
+				if (!sessionTabs.getTabs().contains(tabMXP)) {
+					// Keep the debug tab last
+					int pos = sessionTabs.getTabs().indexOf(tabDebug);
+					sessionTabs.getTabs().add(pos >= 0 ? pos : sessionTabs.getTabs().size(), tabMXP);
+				}
+				((TextArea) tabMXP.getContent()).setText(definitions.get());
+			} else {
+				sessionTabs.getTabs().remove(tabMXP);
+			}
+		};
+		if (Platform.isFxApplicationThread()) {
+			update.run();
+		} else {
+			Platform.runLater(update);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Called from the network thread for every recorded event. Collapses
+	 * many events into one update of the FX thread.
+	 */
+	private void scheduleDebugRefresh() {
+		if (debugRefreshPending.compareAndSet(false, true)) {
+			Platform.runLater(() -> {
+				debugRefreshPending.set(false);
+				if (tabDebug.isSelected()) {
+					refreshDebugTab();
+				}
+			});
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Show the last events recorded by the session, newest at the bottom.
+	 */
+	private void refreshDebugTab() {
+		if (session == null) return;
+		boolean atBottom = debugScroll.getVvalue() >= debugScroll.getVmax() - 0.01;
+		List<Label> lines = new ArrayList<>();
+		for (PipeEventRecorder.Entry entry : session.getRecorder().getEntries()) {
+			String text = entry.time().format(DEBUG_TIME)
+					+ "  " + entry.event().getClass().getSimpleName()
+					+ "  " + printable(String.valueOf(entry.event()));
+			Label line = new Label(text);
+			line.setWrapText(true);
+			line.setStyle("-fx-font-family: monospace;");
+			lines.add(line);
+		}
+		debugLines.getChildren().setAll(lines);
+		if (atBottom) {
+			// Follow new events, unless the user scrolled up
+			debugScroll.layout();
+			debugScroll.setVvalue(debugScroll.getVmax());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Make control characters visible and shorten long texts.
+	 */
+	private static String printable(String text) {
+		StringBuilder buf = new StringBuilder();
+		for (int i = 0; i < text.length() && buf.length() < DEBUG_MAX_TEXT; i++) {
+			char c = text.charAt(i);
+			switch (c) {
+			case '\u001b' -> buf.append("ESC");
+			case '\r' -> buf.append("\\r");
+			case '\n' -> buf.append("\\n");
+			case '\t' -> buf.append("\\t");
+			default -> {
+				if (c < 0x20 || c == 0x7f) buf.append('^').append((char) (c ^ 0x40));
+				else buf.append(c);
+			}
+			}
+		}
+		if (buf.length() >= DEBUG_MAX_TEXT) buf.append(" …");
+		return buf.toString();
 	}
 	
 	//-------------------------------------------------------------------
@@ -529,6 +630,16 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			return List.of();
 		} else if (event instanceof GMCPCommandEvent gmcp) {
 			processGMCP(gmcp.getCommand());
+			return List.of();
+		} else if (event instanceof MXPDefinitionsEvent mxpDefs) {
+			showMXPDefinitions(Optional.ofNullable(mxpDefs.dtd()));
+			return List.of();
+		} else if (event instanceof MXPLinkEvent link) {
+			// TODO: make the linked text clickable in the terminal
+			logger.log(Level.DEBUG, "MXP link: {0}", link);
+			return List.of();
+		} else if (event instanceof OptionStateEvent) {
+			// Telnet option states are only of interest for protocol processors
 			return List.of();
 		}
 		

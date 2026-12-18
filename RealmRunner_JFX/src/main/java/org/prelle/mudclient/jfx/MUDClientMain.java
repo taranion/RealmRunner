@@ -265,6 +265,7 @@ public class MUDClientMain extends Application {
 					.withWorld(name)
 					.withTarget(getTargetURI(connectWith))
 					.withUserInterface(ui)
+					.withMxpEnabled(connectWith.isMXPEnabled())
 //					.setClientConfig(connectWith)
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")
 					.build();

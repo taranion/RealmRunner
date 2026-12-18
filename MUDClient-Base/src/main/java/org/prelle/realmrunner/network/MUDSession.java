@@ -22,8 +22,8 @@ import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.StartEvent;
 import org.prelle.mudevents.ansi.ANSILayer;
 import org.prelle.mudevents.telnet.MUDClientTelnet;
-import org.prelle.mxp.stream.MXPInputStreamFilter;
 import org.prelle.mxp.telnet.MXPOption;
+import org.prelle.realmrunner.debug.PipeEventRecorder;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
 import org.prelle.realmrunner.gmcp.GMCPClient;
@@ -31,6 +31,7 @@ import org.prelle.realmrunner.media.MSPProcessor;
 import org.prelle.realmrunner.media.MediaPlayerProcessor;
 import org.prelle.realmrunner.mapper.MUDMapperProcessor;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
+import org.prelle.realmrunner.mxp.MXPProcessor;
 import org.prelle.telnet.mud.MUDServerDataProtocol;
 import org.prelle.telnet.mud.MUDTerminalTypeStandard;
 import org.prelle.telnet.option.CommunicationRole;
@@ -72,21 +73,29 @@ public class MUDSession implements MUDEventProcessor {
 	private MediaPlayerProcessor media;
 	private LLMAutoTranslate translator;
 	private AutoTTS tts;
-	private MXPInputStreamFilter mxpFilter;
+	/** Interprets MXP - NULL if MXP is disabled for this world */
+	private MXPProcessor mxpProcessor;
+	private boolean mxpEnabled;
+	/** Remembers the last events for debugging */
+	private final PipeEventRecorder recorder = new PipeEventRecorder();
 	@Setter
 	private Consumer<MUDSession> sessionListener;
     
     private MessageLog messageLog = new MessageLog();
 
 	//-------------------------------------------------------------------
+    /**
+     * @param mxpEnabled FALSE to refuse MXP - <code>null</code> means enabled
+     */
     @Builder(setterPrefix = "with")
-    public MUDSession(String world, URI target, Charset encoding, MUDSessionUserInterface userInterface, String websocketSubprotocol) throws IOException {
+    public MUDSession(String world, URI target, Charset encoding, MUDSessionUserInterface userInterface, String websocketSubprotocol, Boolean mxpEnabled) throws IOException {
 		logger.log(Level.INFO, "ENTER: MUDSession.<init>");
 		Objects.requireNonNull(userInterface, "User interface must be set ");
 		Objects.requireNonNull(world, "World name must be set");
 		this.ui = userInterface;
 		this.world = world;
 		this.subprotocol = websocketSubprotocol;
+		this.mxpEnabled = (mxpEnabled == null) || mxpEnabled;
 		
 		this.pipeline = new MUDEventPipeline("Session-" + world);
 		this.connection = createConnection(target);
@@ -129,9 +138,13 @@ public class MUDSession implements MUDEventProcessor {
 				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
 				new TelnetWindowSize(),
 				new MUDServerDataProtocol(),
-//				mxp,
 				gmcp
 				);
+		if (mxpEnabled) {
+			mxp = new MXPOption(CommunicationRole.CLIENT);
+			telnet.add(mxp);
+			mxpProcessor = new MXPProcessor();
+		}
 		gmcpClient = new GMCPClient();
 		mapper = new MUDMapperProcessor();
 		ANSILayer ansi = new ANSILayer();
@@ -142,8 +155,14 @@ public class MUDSession implements MUDEventProcessor {
 			.then(telnet)
 			.then(gmcpClient)
 			.then(mapper)
-			.then(ansi)
+			.then(ansi);
+		if (mxpProcessor != null) {
+			// After the ANSI layer, before MSP and media playback
+			pipeline.then(mxpProcessor);
+		}
+		pipeline
 			.then(new MSPProcessor())
+			.then(recorder)
 			.then(media);
     }
 
@@ -176,6 +195,7 @@ public class MUDSession implements MUDEventProcessor {
     		.then(connection)
     		.then(mudDownReceiver)
     		.then(mapper)
+    		.then(recorder)
     		.then(media);
     }
 
@@ -251,29 +271,6 @@ public class MUDSession implements MUDEventProcessor {
 //		telnet.add(new TerminalType(terminalTypes!=null ? terminalTypes: new String[] {"xterm-256color"}));
 	}
 	
-	//-------------------------------------------------------------------
-	private void setupMXP() {
-		logger.log(Level.INFO, "ENTER: setupMXP");
-//		mxp = new MXPOption(CommunicationRole.CLIENT,"b");
-//		mxp.addListener(new MXPListener() {
-//			@Override
-//			public void telnetMXPLearned(MxpSupportTable data) { }
-//			@Override
-//			public void mxpDTDChanged(String newDTD) {
-//				fireSessionChanged();
-//			}
-//			@Override
-//			public void mxpClientInfo(String client, String version, String mxpVersion, String style) {
-//				// TODO Auto-generated method stub
-//				
-//			}
-//		});
-//		telnet.add(mxp);
-//		
-//		mxpFilter = new MXPInputStreamFilter(mxp);
-//		telnet.addListener( (TelnetListener)mxpFilter);
-//		streamFromMUD.addFilter(mxpFilter);
-	}
 	
 	//-------------------------------------------------------------------
 	private void setupGMCP() {
@@ -558,8 +555,8 @@ public class MUDSession implements MUDEventProcessor {
 	 * Return custom MXP tags defined by the MUD server.
 	 */
 	public Optional<String> getMXPDefinitions() {
-		if (mxpFilter!=null) {
-			return Optional.ofNullable(mxpFilter.getDTD());
+		if (mxpProcessor!=null && !mxpProcessor.getDefinitions().isBlank()) {
+			return Optional.of(mxpProcessor.getDefinitions());
 		}
 		return Optional.empty();
 	}
