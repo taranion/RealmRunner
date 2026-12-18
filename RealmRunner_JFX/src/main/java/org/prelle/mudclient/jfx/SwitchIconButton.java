@@ -1,6 +1,7 @@
 package org.prelle.mudclient.jfx;
 
 import javafx.beans.property.BooleanProperty;
+import atlantafx.base.theme.Styles;
 import javafx.scene.control.Button;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
@@ -24,7 +25,14 @@ public class SwitchIconButton extends Button {
 		ivOn  = new ImageView(imgOn);
 		ivOff = new ImageView(imgOff);
 		setGraphic(prop.get() ? ivOn : ivOff);
-		//setStyle("-fx-background-color: transparent; -fx-border: 0px;");
+		// Flat: the icon sits directly in the header bar, like the theme switcher
+		getStyleClass().addAll(Styles.FLAT, "header-tool");
+		for (ImageView iv : new ImageView[] {ivOn, ivOff}) {
+			iv.setFitWidth(20);
+			iv.setFitHeight(20);
+			iv.setPreserveRatio(true);
+			iv.setSmooth(true);
+		}
 		this.setTooltip(new Tooltip(tooltip));
 		prop.addListener( (_, _, newVal) -> {
 			setGraphic(newVal ? ivOn : ivOff);

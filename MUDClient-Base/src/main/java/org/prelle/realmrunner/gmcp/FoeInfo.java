@@ -91,7 +91,8 @@ public record FoeInfo(String name, Double percent, String target) {
 			return null;
 		}
 		String name = asString(status.get("enemy"));
-		if (name == null || name.isBlank()) {
+		// Realm of Magic sends "enemy":"none" outside of combat
+		if (name == null || name.isBlank() || name.trim().equalsIgnoreCase("none")) {
 			return null;
 		}
 		Double percent = firstNumber(status, "enemypct", "enemy_pct", "enemyhp");

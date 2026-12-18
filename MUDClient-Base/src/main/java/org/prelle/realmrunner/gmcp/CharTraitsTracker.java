@@ -21,6 +21,8 @@ public class CharTraitsTracker {
 	private static class State {
 		AbstractTraitDef definition;
 		final Map<String, TraitValue> values = new LinkedHashMap<>();
+		/** TRUE once a mudstd definition or values arrived - derived data is ignored then */
+		boolean standard;
 	}
 
 	private final State stats  = new State();
@@ -28,26 +30,58 @@ public class CharTraitsTracker {
 
 	//-------------------------------------------------------------------
 	public synchronized CharTraitsEvent apply(MudStdCharStatsDef def) {
+		useStandard(stats);
 		stats.definition = def;
 		return toEvent(Kind.STATS, stats);
 	}
 
 	//-------------------------------------------------------------------
 	public synchronized CharTraitsEvent apply(MudStdCharStatsValues values) {
+		useStandard(stats);
 		merge(stats, values);
 		return toEvent(Kind.STATS, stats);
 	}
 
 	//-------------------------------------------------------------------
 	public synchronized CharTraitsEvent apply(MudStdCharSkillsDef def) {
+		useStandard(skills);
 		skills.definition = def;
 		return toEvent(Kind.SKILLS, skills);
 	}
 
 	//-------------------------------------------------------------------
 	public synchronized CharTraitsEvent apply(MudStdCharSkillsValues values) {
+		useStandard(skills);
 		merge(skills, values);
 		return toEvent(Kind.SKILLS, skills);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Replace definition and values by data derived from MUD specific packages
+	 * (see {@link LegacyCharTraits}). Ignored as soon as the server uses the
+	 * <code>mudstd.char</code> packages for this kind.
+	 * @return the new state, or NULL if the derived data has been ignored
+	 */
+	public synchronized CharTraitsEvent applyDerived(Kind kind, AbstractTraitDef def, Iterable<TraitValue> values) {
+		State state = (kind == Kind.STATS) ? stats : skills;
+		if (state.standard) return null;
+		state.definition = def;
+		state.values.clear();
+		merge(state, values);
+		return toEvent(kind, state);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * The first standard message replaces anything derived before
+	 */
+	private static void useStandard(State state) {
+		if (!state.standard) {
+			state.standard = true;
+			state.definition = null;
+			state.values.clear();
+		}
 	}
 
 	//-------------------------------------------------------------------

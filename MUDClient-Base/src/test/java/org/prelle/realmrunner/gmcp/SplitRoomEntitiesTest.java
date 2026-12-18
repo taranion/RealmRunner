@@ -76,4 +76,39 @@ public class SplitRoomEntitiesTest {
 		ev = receive("room.players", "{\"pcs\":[]}");
 		assertTrue(ev.entities().isEmpty(), "Inventory must not show up in room");
 	}
+
+	@Test
+	public void testRoomInfoObjectsAndPeople() {
+		EntityListEvent ev = receive("room.info", "{\"num\":3014,\"name\":\"Market Square\",\"area\":\"Midgaard: City\","
+				+ "\"exits\":{\"n\":3013,\"e\":3015,\"s\":3035,\"w\":3018},"
+				+ "\"objects\":[{\"name\":\"fountain angel\",\"short\":\"a fountain of an angel\"}],"
+				+ "\"people\":[{\"name\":\"The Midgaard Baker\",\"short\":\"The Midgaard Baker\"}]}");
+		assertEquals(EntityListScope.ROOM, ev.scope());
+		assertEquals(List.of("The Midgaard Baker", "a fountain of an angel"), names(ev));
+		assertEquals("mobile", ev.entities().get(0).type());
+		EntityItem fountain = ev.entities().get(1);
+		assertEquals("item", fountain.type());
+		assertEquals("fountain angel", fountain.keyword());
+
+		// Next room without content keys: list becomes empty
+		ev = receive("room.info", "{\"num\":3013,\"name\":\"Main Street\"}");
+		assertTrue(ev.entities().isEmpty());
+	}
+
+	@Test
+	public void testRoomInfoWithoutContentSendsNoList() {
+		List<PipeEvent> out = client.onReceiveFromRemote(GMCPManager.decode("room.info", "{\"num\":1,\"name\":\"x\"}"));
+		assertTrue(out.stream().noneMatch(e -> e instanceof EntityListEvent));
+	}
+
+	@Test
+	public void testRealmOfMagicRoomContents() {
+		EntityListEvent ev = receive("room.contents", "{\"chars\":{\"count\":0},\"objects\":{"
+				+ "\"1\":{\"name\":\"Guapo's mana fountain of doom\",\"key\":\"fountain\",\"word\":\"fountain\",\"enter\":false,\"id\":464308553},"
+				+ "\"2\":{\"name\":\"an automatic teller machine\",\"key\":\"atm\",\"word\":\"atm\",\"enter\":false,\"id\":2551957249},\"count\":2}}");
+		assertEquals(EntityListScope.ROOM, ev.scope());
+		assertEquals(List.of("Guapo's mana fountain of doom", "an automatic teller machine"), names(ev));
+		assertEquals("item", ev.entities().get(1).type());
+		assertEquals("atm", ev.entities().get(1).keyword());
+	}
 }

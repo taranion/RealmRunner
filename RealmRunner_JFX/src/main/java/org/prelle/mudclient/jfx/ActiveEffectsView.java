@@ -31,7 +31,7 @@ public class ActiveEffectsView extends VBox {
         Label titleLabel = new Label("Active Effects");
         titleLabel.getStyleClass().add("active-effects-title");
         titleLabel.setMaxWidth(Double.MAX_VALUE);
-        titleLabel.setAlignment(Pos.CENTER);
+        titleLabel.setAlignment(Pos.CENTER_LEFT);
 
         effectsList = new VBox(6);
         effectsList.getStyleClass().add("active-effects-list");

@@ -10,7 +10,7 @@ import org.prelle.mud4j.gmcp.mudstandards.room.GMCPRoomEntities;
 public class RoomEntitiesView extends EntitiesView {
 
     public RoomEntitiesView() {
-        super("Your Surrounding");
+        super("Your Surroundings");
         setWaitingPlaceholderText("Waiting for server data...");
         setEmptyPlaceholderText("Nothing of interest here.");
     }

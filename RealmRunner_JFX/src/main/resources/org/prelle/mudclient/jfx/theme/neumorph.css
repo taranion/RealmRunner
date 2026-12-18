@@ -1,0 +1,183 @@
+/*
+ * Rules of the "neu" theme family (Neumorphism / Soft UI), shared by
+ * theme-neu-light.css and theme-neu-dark.css, which import this file and
+ * only define the tokens. Ported from Commlink (Shadowrun-Common), rebased
+ * on AtlantaFX.
+ *
+ * Everything is made of one material: window, panels and controls have the
+ * same color (-neu-surface). Shape comes from light, not from color:
+ *
+ *   raised  - a soft dark shadow to the bottom right (-fx-effect) and a
+ *             light rim on the top left, built from background layers
+ *   inset   - the opposite rim: dark on top/left, light on bottom/right,
+ *             for text fields, pressed buttons and selected rows
+ *
+ * JavaFX allows one -fx-effect per node, so the second (light) shadow is
+ * built from background layers. Small and numerous things (list cells)
+ * use background layers only, no effects, so long lists stay fast.
+ *
+ * Tokens of this family (defined by the importing theme):
+ *   -neu-surface       the one material
+ *   -neu-shadow-dark   dark shadow, bottom right
+ *   -neu-shadow-light  light shadow, top left
+ *   -neu-halo          start color of the light halo (fades to transparent)
+ *   -neu-inset         face of sunken controls, slightly darker than surface
+ */
+
+/* --- Ground: one material ----------------------------------------- */
+.app-layout {
+	-fx-background-color: -neu-surface;
+}
+.header-bar,
+.tab-pane > .tab-header-area,
+.tab-pane > .tab-header-area > .tab-header-background,
+.tab-pane > .tab-content-area,
+.welcome-pane,
+.scroll-pane,
+.scroll-pane > .viewport {
+	-fx-background-color: transparent;
+}
+.tab-pane > .tab-header-area > .tab-header-background {
+	-fx-border-color: transparent transparent -neu-shadow-dark transparent;
+	-fx-border-width: 0 0 1px 0;
+}
+
+/* --- Raised panels ------------------------------------------------ */
+.rr-card {
+	-fx-background-color:
+		linear-gradient(to bottom right, -neu-halo 0%, transparent 60%),
+		linear-gradient(to bottom right, -neu-shadow-light 0%, -neu-surface 40%, -neu-surface 70%, derive(-neu-surface, -3%) 100%);
+	-fx-background-insets: 0, 2 0 0 2;
+	-fx-background-radius: 18, 17;
+	-fx-border-color: linear-gradient(to bottom right, -neu-shadow-light 0%, transparent 45%, transparent 60%, -neu-shadow-dark 100%);
+	-fx-border-width: 1px;
+	-fx-border-radius: 18px;
+	-fx-effect: dropshadow(gaussian, -neu-shadow-dark, 22, 0, 8, 8);
+}
+.rr-card.rr-tile {
+	-fx-effect: dropshadow(gaussian, -neu-shadow-dark, 14, 0, 5, 5);
+}
+.rr-card.rr-tile:hover .label,
+.rr-card.rr-hero:hover .hero-title {
+	-fx-text-fill: -color-accent-fg;
+}
+/* Pressed: the card sinks in */
+.rr-card.rr-tile:pressed,
+.rr-card.rr-hero:pressed {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: 0, 2 0 0 2, 2;
+	-fx-background-radius: 18, 17, 16;
+	-fx-effect: null;
+}
+.rr-hero .hero-picture {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: 0, 2 0 0 2, 2;
+	-fx-background-radius: 14, 13, 12;
+}
+.rr-monogram {
+	-fx-background-radius: 12;
+	-fx-effect: dropshadow(gaussian, -neu-shadow-dark, 6, 0, 2, 2);
+}
+
+/* Lists: a sunken well, rows are tiny raised tiles without effects */
+.list-view {
+	-color-cell-bg: transparent;
+	-color-cell-bg-odd: transparent;
+	-color-cell-bg-selected: transparent;
+	-color-cell-bg-selected-focused: transparent;
+	-color-cell-border: transparent;
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: 0, 2 0 0 2, 2;
+	-fx-background-radius: 16, 15, 14;
+	-fx-padding: 8;
+}
+.list-view .list-cell:filled {
+	-fx-background-color: -neu-shadow-light, -neu-shadow-dark, -neu-surface;
+	-fx-background-insets: 2 3 3 2, 3 2 2 3, 3 3 3 3;
+	-fx-background-radius: 12, 12, 11;
+	-fx-padding: 8 10 8 10;
+}
+.list-view .list-cell:filled:hover {
+	-fx-background-color: -neu-shadow-light, -neu-shadow-dark, derive(-neu-surface, 3%);
+}
+.list-view .list-cell:filled:selected {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: 2 3 3 2, 3 2 2 3, 3 3 3 3;
+}
+
+/* --- Controls ----------------------------------------------------- */
+/* Sunken: dark rim top/left, light rim bottom/right */
+.text-input,
+.combo-box-base,
+.choice-box {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: 0, 2 0 0 2, 2;
+	-fx-background-radius: 10, 9, 8;
+}
+.text-input:focused,
+.combo-box-base:focused,
+.choice-box:focused {
+	-fx-background-color: -color-accent-emphasis, -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+	-fx-background-insets: -1, 0, 2 0 0 2, 2;
+	-fx-background-radius: 11, 10, 9, 8;
+}
+/* Raised: light rim top/left, dark rim bottom/right, no effect */
+.button {
+	-color-button-fg-hover: -color-accent-fg;
+	-color-button-fg-pressed: -color-accent-fg;
+	-fx-background-color: -neu-shadow-light, -neu-shadow-dark,
+		linear-gradient(to bottom right, derive(-neu-surface, 3%) 0%, derive(-neu-surface, -2%) 100%);
+	-fx-background-insets: 0, 2 0 0 2, 2;
+	-fx-background-radius: 10, 10, 9;
+}
+/* Pressed sinks in */
+.button:armed {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, -neu-inset;
+}
+.button:disabled {
+	-fx-opacity: 0.45;
+}
+/* The one accent: a raised plate in the accent color */
+.button.accent,
+.button:default {
+	-color-button-fg: -color-fg-emphasis;
+	-color-button-fg-hover: -color-fg-emphasis;
+	-color-button-fg-focused: -color-fg-emphasis;
+	-color-button-fg-pressed: -color-fg-emphasis;
+	-fx-background-color: -neu-shadow-light, -neu-shadow-dark,
+		linear-gradient(to bottom right, derive(-color-accent-emphasis, 10%) 0%, -color-accent-emphasis 100%);
+}
+.button.accent:armed,
+.button:default:armed {
+	-fx-background-color: -neu-shadow-dark, -neu-shadow-light, derive(-color-accent-emphasis, -10%);
+}
+.button.flat,
+.theme-switcher .theme-switcher-button {
+	-fx-background-color: transparent;
+}
+.button.flat:hover,
+.theme-switcher .theme-switcher-button:hover {
+	-fx-background-color: -neu-shadow-light, -neu-shadow-dark, -neu-surface;
+	-fx-background-insets: 0, 1 0 0 1, 1;
+	-fx-background-radius: 8;
+}
+
+/* --- Scroll bars, overlays --------------------------------------- */
+.scroll-bar,
+.scroll-bar > .track,
+.scroll-bar > .track-background {
+	-fx-background-color: transparent;
+}
+.scroll-bar > .thumb {
+	-fx-background-color: -neu-shadow-dark;
+	-fx-background-radius: 4px;
+}
+.tooltip,
+.context-menu {
+	-fx-background-color: -neu-surface;
+	-fx-background-radius: 10px;
+	-fx-effect: dropshadow(gaussian, -neu-shadow-dark, 14, 0, 4, 4);
+}
+.tooltip {
+	-fx-text-fill: -color-fg-default;
+}

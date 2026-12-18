@@ -1,0 +1,188 @@
+/*
+ * Rules of the "glass" theme family, shared by theme-glass-light.css and
+ * theme-glass-dark.css, which import this file and only define the tokens.
+ * Ported from Commlink (Shadowrun-Common), rebased on AtlantaFX.
+ *
+ * Glass is a stack, not a blur effect:
+ *   shell   the outer glass: a translucent tint and a gradient, so the
+ *           colored ground stays perceptible
+ *   sheen   a highlight band along the top and left edge. There is ONE
+ *           light, from the top left; every gradient here follows it
+ *   plate   a stabilized inner plate under text and controls, inset from
+ *           the edge. Readability comes from the plate, never from the
+ *           background behind the glass
+ *   edges   a thin outer edge and an inner stroke around the plate give the
+ *           glass its thickness; a quiet shadow lifts it off the ground
+ *
+ * Tokens of this family (defined by the importing theme):
+ *   -glass-ground-1, -glass-ground-2   colored light spots of the ground
+ *   -glass-ground-base                 the ground gradient below them
+ *   -glass-shell-tint, -glass-shell    the outer glass
+ *   -glass-sheen                       highlight band (top left)
+ *   -glass-plate, -glass-plate-dense   stabilized plates
+ *   -glass-edge, -glass-edge-inner     outer edge and inner stroke
+ *   -glass-shadow                      elevation shadow
+ *   -glass-input, -glass-button        controls
+ *   -glass-button-sheen                highlight of buttons
+ *   -glass-hover, -glass-pressed, -glass-selected   states
+ *   -glass-thumb                       scroll bar thumb
+ *
+ * A background picture can later be put on top of the ground by adding a
+ * -fx-background-image to .app-layout in the theme file.
+ */
+
+/* --- Ground ------------------------------------------------------- */
+.app-layout {
+	-fx-background-color: -glass-ground-base, -glass-ground-2, -glass-ground-1;
+}
+.header-bar,
+.tab-pane > .tab-header-area,
+.tab-pane > .tab-header-area > .tab-header-background,
+.tab-pane > .tab-content-area,
+.welcome-pane,
+.scroll-pane,
+.scroll-pane > .viewport {
+	-fx-background-color: transparent;
+}
+.tab-pane > .tab-header-area > .tab-header-background {
+	-fx-border-color: transparent transparent -color-border-muted transparent;
+	-fx-border-width: 0 0 1px 0;
+}
+
+/* --- Glass panels: shell, sheen, plate, edges, shadow -------------- */
+.rr-card {
+	-fx-background-color: -glass-shell-tint, -glass-shell, -glass-sheen, -glass-plate;
+	-fx-background-insets: 0, 0, 1, 5;
+	-fx-background-radius: 16, 16, 15, 11;
+	-fx-border-color: -glass-edge, -glass-edge-inner;
+	-fx-border-width: 1, 1;
+	-fx-border-insets: 0, 5;
+	-fx-border-radius: 16, 11;
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 18, 0, 0, 6);
+}
+/* Tiles are many and small: lighter shadow, hover lights the plate */
+.rr-card.rr-tile {
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 10, 0, 0, 3);
+}
+.rr-card.rr-tile:hover,
+.rr-card.rr-hero:hover {
+	-fx-background-color: -glass-shell-tint, -glass-shell, -glass-sheen, -glass-plate, -glass-hover;
+	-fx-background-insets: 0, 0, 1, 5, 5;
+	-fx-background-radius: 16, 16, 15, 11, 11;
+}
+.rr-card.rr-tile:pressed,
+.rr-card.rr-hero:pressed {
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 3, 0, 0, 1);
+}
+/* Hero: the picture area is a window in the glass */
+.rr-hero .hero-picture {
+	-fx-background-color: -glass-hero-picture;
+	-fx-background-radius: 11;
+}
+.rr-monogram {
+	-fx-background-radius: 12;
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 6, 0, 0, 2);
+}
+
+/* Dense tier: lists */
+.list-view {
+	-color-cell-bg: transparent;
+	-color-cell-bg-odd: -glass-row-odd;
+	-color-cell-bg-selected: -glass-selected;
+	-color-cell-bg-selected-focused: -glass-selected;
+	-color-cell-border: transparent;
+	-fx-background-color: -glass-shell-tint, -glass-shell, -glass-sheen, -glass-plate-dense;
+	-fx-background-insets: 0, 0, 1, 5;
+	-fx-background-radius: 14, 14, 13, 10;
+	-fx-border-color: -glass-edge, -glass-edge-inner;
+	-fx-border-width: 1, 1;
+	-fx-border-insets: 0, 5;
+	-fx-border-radius: 14, 10;
+	-fx-padding: 6;
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 18, 0, 0, 6);
+}
+.list-view .list-cell:filled:hover {
+	-fx-background-color: -glass-hover;
+}
+.list-view .list-cell {
+	-fx-background-radius: 8;
+}
+
+/* --- Controls ----------------------------------------------------- */
+.text-input,
+.combo-box-base,
+.choice-box {
+	-fx-background-color: -color-border-default, -glass-input;
+	-fx-background-insets: 0, 1;
+	-fx-background-radius: 7, 6;
+}
+.text-input:focused,
+.combo-box-base:focused,
+.choice-box:focused {
+	-fx-background-color: -color-accent-emphasis, -glass-input;
+	-fx-background-insets: 0, 1.5;
+}
+.button {
+	-color-button-bg: -glass-button;
+	-color-button-bg-hover: -glass-hover;
+	-color-button-bg-focused: -glass-button;
+	-color-button-bg-pressed: -glass-pressed;
+	-color-button-border: -color-border-default;
+	-color-button-border-hover: -color-border-default;
+	-fx-background-color: -color-button-border, -color-button-bg, -glass-button-sheen;
+	-fx-background-insets: 0, 1, 1;
+	-fx-background-radius: 7, 6, 6;
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 6, 0, 0, 2);
+}
+/* Pressed: the button sinks, the shadow nearly disappears */
+.button:armed {
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 2, 0, 0, 1);
+}
+/* Disabled: no sheen, no lift */
+.button:disabled {
+	-fx-background-color: -color-button-border, -color-button-bg;
+	-fx-effect: null;
+}
+.button.accent,
+.button:default {
+	-color-button-bg: -color-accent-emphasis;
+	-color-button-bg-hover: derive(-color-accent-emphasis, 12%);
+	-color-button-bg-focused: -color-accent-emphasis;
+	-color-button-bg-pressed: derive(-color-accent-emphasis, -10%);
+	-color-button-border: -color-accent-emphasis;
+	-color-button-fg: -color-fg-on-accent;
+	-color-button-fg-hover: -color-fg-on-accent;
+	-color-button-fg-focused: -color-fg-on-accent;
+	-color-button-fg-pressed: -color-fg-on-accent;
+}
+.button.flat,
+.theme-switcher .theme-switcher-button {
+	-fx-background-color: transparent;
+	-fx-effect: null;
+}
+.button.flat:hover,
+.theme-switcher .theme-switcher-button:hover {
+	-fx-background-color: -glass-hover;
+}
+
+/* --- Scroll bars, overlays --------------------------------------- */
+.scroll-bar,
+.scroll-bar > .track,
+.scroll-bar > .track-background {
+	-fx-background-color: transparent;
+}
+.scroll-bar > .thumb {
+	-fx-background-color: -glass-thumb;
+	-fx-background-radius: 4px;
+}
+.tooltip,
+.context-menu {
+	-fx-background-color: -color-bg-overlay;
+	-fx-background-radius: 10px;
+	-fx-border-color: -color-border-default;
+	-fx-border-radius: 10px;
+	-fx-effect: dropshadow(gaussian, -glass-shadow, 16, 0, 0, 4);
+}
+.tooltip {
+	-fx-text-fill: -color-fg-default;
+}

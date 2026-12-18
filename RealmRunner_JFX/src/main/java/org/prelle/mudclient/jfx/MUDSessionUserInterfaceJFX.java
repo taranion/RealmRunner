@@ -267,7 +267,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private void initLayout() {
 		// Left column
 		// Top should be the map, below should be a list of entities in the room.
-		VBox bxLeft = new VBox(5, mapTabs, roomEntitiesView);
+		// Side panels are cards on the themed ground, like the start screen
+		mapTabs.getStyleClass().addAll("rr-card", "panel-card");
+		roomEntitiesView.getStyleClass().addAll("rr-card", "panel-card");
+		activeEffectsView.getStyleClass().addAll("rr-card", "panel-card");
+		rightTabs.getStyleClass().addAll("rr-card", "panel-card");
+		VBox bxLeft = new VBox(14, mapTabs, roomEntitiesView);
 		mapTabs.setMinHeight(352);
 		bxLeft.setMinWidth(352);
 		bxLeft.setPrefWidth(352);
@@ -277,7 +282,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Right column
 		// Top should be the active effects on the player
 		// Below should be another tab with inventory and quests.
-		VBox bxRight = new VBox(5, activeEffectsView, rightTabs);
+		VBox bxRight = new VBox(14, activeEffectsView, rightTabs);
 		activeEffectsView.setMinHeight(352);
 		bxRight.setMinWidth(352);
 		bxRight.setPrefWidth(352);
@@ -286,12 +291,17 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 		// Center area (Channel tabs, internal MUDDockPane with frames around console, gauges, tfInput)
 		bxGauges.setPadding(new Insets(4, 8, 4, 8));
-		VBox bxCenter = new VBox(channelTabs, dockPane, foeBar, bxGauges, tfInput);
+		// Channels and console form one dark "screen" with a bezel
+		VBox terminalCard = new VBox(channelTabs, dockPane);
+		terminalCard.getStyleClass().add("terminal-card");
 		VBox.setVgrow(dockPane, Priority.ALWAYS);
+		VBox bxCenter = new VBox(10, terminalCard, foeBar, bxGauges, tfInput);
+		VBox.setVgrow(terminalCard, Priority.ALWAYS);
 		HBox.setHgrow(bxCenter, Priority.ALWAYS);
 
 		// Play tab content: bxLeft + bxCenter + bxRight
-		HBox bxPlay = new HBox(5, bxLeft, bxCenter, bxRight);
+		HBox bxPlay = new HBox(14, bxLeft, bxCenter, bxRight);
+		bxPlay.setPadding(new Insets(12, 14, 12, 14));
 		HBox.setHgrow(bxPlay, Priority.ALWAYS);
 		VBox.setVgrow(bxPlay, Priority.ALWAYS);
 
@@ -683,7 +693,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	}
 
 	//-------------------------------------------------------------------
-	private record ParsedVital(String key, String displayName, double current, double max, String color) {}
+	record ParsedVital(String key, String displayName, double current, double max, String color) {}
 
 	private void onResourceDefinitions(ResourceDefinitionEvent event) {
 		if (event == null || event.data() == null) return;
@@ -776,7 +786,15 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		};
 	}
 
-	private List<ParsedVital> parseVitals(Map<String, Object> map) {
+	/**
+	 * Find the resources to show in a Char.Vitals package. Every number is a
+	 * candidate, but only one bar per kind (HP, MANA, MOVE) is shown, and values
+	 * the server sends a maximum for are preferred - those are most likely resources,
+	 * unlike counters like "xp", "level" or "practices".
+	 *
+	 * @param knownMax Maximum values known from Char.MaxStats
+	 */
+	static List<ParsedVital> parseVitals(Map<String, Object> map, Map<String, Double> knownMax) {
 		if (map == null || map.isEmpty()) {
 			return List.of();
 		}
@@ -811,6 +829,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 		// 3. For all primary keys, find matching max value
 		List<ParsedVital> result = new ArrayList<>();
+		Set<String> noMax = new HashSet<>();
 		for (String key : numericValues.keySet()) {
 			if (maxKeys.contains(key)) {
 				continue;
@@ -828,8 +847,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 				max = numericValues.get(key + "_max");
 			} else if (numericValues.containsKey(key + "max")) {
 				max = numericValues.get(key + "max");
-			} else if (maxVitals.containsKey(key)) {
-				max = maxVitals.get(key);
+			} else if (knownMax != null && knownMax.containsKey(key)) {
+				max = knownMax.get(key);
+			} else {
+				noMax.add(key);
 			}
 
 			String displayName = getDisplayName(key);
@@ -837,11 +858,22 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			result.add(new ParsedVital(key, displayName, current, max, color));
 		}
 
-		// 4. Sort by priority (HP -> MANA -> MOVE -> others)
-		result.sort(Comparator.comparingInt(v -> getVitalPriority(v.key())));
+		// 4. Sort by priority (HP -> MANA -> MOVE -> others), within the same
+		//    priority values with a maximum first (stable: keeps server order otherwise)
+		result.sort(Comparator.<ParsedVital>comparingInt(v -> getVitalPriority(v.key()))
+				.thenComparing(v -> noMax.contains(v.key())));
 
-		// 5. Limit to the first 3 vitals
-		return result.stream().limit(3).toList();
+		// 5. Only one bar per known kind - e.g. "sp" next to "mana" would be a second MANA
+		List<ParsedVital> unique = new ArrayList<>();
+		Set<Integer> kindsSeen = new HashSet<>();
+		for (ParsedVital pv : result) {
+			int prio = getVitalPriority(pv.key());
+			if (prio < 10 && !kindsSeen.add(prio)) continue;
+			unique.add(pv);
+		}
+
+		// 6. Limit to the first 3 vitals
+		return unique.stream().limit(3).toList();
 	}
 
 	private final static String[] MUDFORGE_SKY  = {"clear", "cloudy", "rain", "storm", "snow", "fog"};
@@ -883,7 +915,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			FoeInfo foe = FoeInfo.fromVitals(vitals);
 			Platform.runLater(() -> foeBar.update(foe));
 		}
-		List<ParsedVital> parsedList = parseVitals(vitals);
+		List<ParsedVital> parsedList = parseVitals(vitals, maxVitals);
 		if (parsedList.isEmpty()) return;
 
 		Platform.runLater(() -> {

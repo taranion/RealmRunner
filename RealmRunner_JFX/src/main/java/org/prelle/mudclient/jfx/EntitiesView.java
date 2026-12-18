@@ -71,7 +71,7 @@ public class EntitiesView extends VBox {
         titleLabel = new Label();
         titleLabel.getStyleClass().addAll("entities-title", "room-entities-title");
         titleLabel.setMaxWidth(Double.MAX_VALUE);
-        titleLabel.setAlignment(Pos.CENTER);
+        titleLabel.setAlignment(Pos.CENTER_LEFT);
 
         if (title != null && !title.isBlank()) {
             titleLabel.setText(title);
@@ -489,6 +489,10 @@ public class EntitiesView extends VBox {
             String lower = type.toLowerCase();
             if (lower.contains("mobile") || lower.contains("mob")) {
                 label.setText("👤");
+            } else if (lower.contains("wielded")) {
+                label.setText("✋");
+            } else if (lower.contains("worn")) {
+                label.setText("🧍");
             } else if (lower.contains("item")) {
                 label.setText("📦");
             } else if (lower.contains("player")) {

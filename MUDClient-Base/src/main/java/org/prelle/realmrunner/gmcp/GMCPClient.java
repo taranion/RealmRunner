@@ -17,6 +17,10 @@ import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.GMCPHandler;
 import org.prelle.mud4j.gmcp.GMCPManager;
 import org.prelle.mud4j.gmcp.GMCPPackage;
+import org.prelle.mud4j.gmcp.Char.CharEquipment;
+import org.prelle.mud4j.gmcp.Char.MaxStats;
+import org.prelle.mud4j.gmcp.Char.Stats;
+import org.prelle.mud4j.gmcp.GenericGMCPCommand;
 import org.prelle.mud4j.gmcp.Char.CharPackage;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsAdd;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsList;
@@ -31,6 +35,7 @@ import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPackage;
 import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaPlay;
 import org.prelle.mud4j.gmcp.ClientMedia.ClientMediaStop;
 import org.prelle.mud4j.gmcp.Char.CharInventory;
+import org.prelle.mud4j.gmcp.Room.RoomContents;
 import org.prelle.mud4j.gmcp.Room.RoomInfo;
 import org.prelle.mud4j.gmcp.mudforge.MudForgeMapEntity;
 import org.prelle.mud4j.gmcp.mudforge.MudForgeMapPackage;
@@ -134,6 +139,8 @@ public class GMCPClient implements MUDEventProcessor {
 	private List<EntityItem> roomPlayers;
 	private List<EntityItem> roomMobiles;
 	private List<EntityItem> roomItems;
+	/** Set once the MUD sent "objects" or "people" in Room.Info - from then on, missing keys mean "empty" */
+	private boolean roomInfoContentSeen;
 
 	/*
 	 * IRE.Tasks sends a complete list, but also single updates. Since the UI
@@ -351,6 +358,7 @@ public class GMCPClient implements MUDEventProcessor {
 			// Convert GMCP commands to domain/Fach-Events
 			return switch (cmd) {
 			case RoomInfo           roomInfo -> rcvRoomInfo(roomInfo, event);
+			case RoomContents   roomContents -> List.of(rcvRoomContents(roomContents), event);
 			case MudForgeMapView      mfView -> mudForgeRoomContent(mudForge.apply(mfView), event);
 			case MudForgeMapUpdate     mfUpd -> mudForgeRoomContent(mudForge.apply(mfUpd), event);
 			case ChannelDefinitions chanDefs -> List.of(rcvChannelDefinitions(chanDefs));
@@ -365,6 +373,7 @@ public class GMCPClient implements MUDEventProcessor {
 			case CharInventory     inventory -> (inventory.isRecognized() && inventory.getContainerId() == null)
 					? withEvent(rcvCharInventory(inventory), event)
 					: List.of(event); // Unknown layout or a single container's content - keep current list
+			case CharEquipment     equipment -> List.of(rcvCharEquipment(equipment), event);
 			case CharQuests           quests -> List.of(rcvCharQuests(quests), event);
 			case TasksList          tasksList -> List.of(rcvTasks(tasksList, true, false), event);
 			case TasksUpdate         tasksUpd -> List.of(rcvTasks(tasksUpd, false, false), event);
@@ -374,6 +383,11 @@ public class GMCPClient implements MUDEventProcessor {
 			case MudStdCharStatsValues statsVal -> List.of(charTraits.apply(statsVal), event);
 			case MudStdCharSkillsDef  skillsDef -> List.of(charTraits.apply(skillsDef), event);
 			case MudStdCharSkillsValues skillsVal -> List.of(charTraits.apply(skillsVal), event);
+			case Stats             charStats -> withDerived(CharTraitsEvent.Kind.STATS, legacyTraits.applyStats(charStats), event);
+			case MaxStats       charMaxStats -> legacyTraits.hasStats()
+					? withDerived(CharTraitsEvent.Kind.STATS, legacyTraits.applyMaxStats(charMaxStats), event)
+					: noDerivedYet(charMaxStats, event);
+			case GenericGMCPCommand  generic -> rcvGeneric(generic, event);
 			case CharItemsAdd       itemsAdd -> List.of(rcvCharItemsAdd(itemsAdd));
 			case CharItemsRemove    itemsRem -> List.of(rcvCharItemsRemove(itemsRem));
 			case CharItemsUpdate    itemsUpd -> List.of(rcvCharItemsUpdate(itemsUpd));
@@ -424,6 +438,37 @@ public class GMCPClient implements MUDEventProcessor {
 	}
 
 	//-------------------------------------------------------------------
+	/**
+	 * Remember Char.MaxStats, but do not show a stats tab with nothing but maxima
+	 */
+	private List<PipeEvent> noDerivedYet(MaxStats maxStats, PipeEvent event) {
+		legacyTraits.applyMaxStats(maxStats);
+		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * MUD specific packages without a class of their own, that can be shown
+	 * as stats or skills
+	 */
+	private List<PipeEvent> rcvGeneric(GenericGMCPCommand generic, PipeEvent event) {
+		String name = generic.getCommandName().toLowerCase();
+		return switch (name) {
+		case "char.base"   -> withDerived(CharTraitsEvent.Kind.STATS, legacyTraits.applyBase(generic.getPayload()), event);
+		case "char.worth"  -> withDerived(CharTraitsEvent.Kind.STATS, legacyTraits.applyWorth(generic.getPayload()), event);
+		case "char.skills" -> withDerived(CharTraitsEvent.Kind.SKILLS, legacyTraits.applySkills(generic.getPayload()), event);
+		default -> List.of(event);
+		};
+	}
+
+	//-------------------------------------------------------------------
+	private List<PipeEvent> withDerived(CharTraitsEvent.Kind kind, LegacyCharTraits.Derived<?> derived, PipeEvent event) {
+		if (derived == null) return List.of(event);
+		CharTraitsEvent traits = charTraits.applyDerived(kind, derived.definition(), derived.values());
+		return (traits != null) ? List.of(traits, event) : List.of(event);
+	}
+
+	//-------------------------------------------------------------------
 	private PipeEvent rcvRoomEntities(GMCPRoomEntities entities) {
 		List<EntityItem> items = new ArrayList<>();
 		if (entities != null) {
@@ -446,6 +491,7 @@ public class GMCPClient implements MUDEventProcessor {
 	private final MudForgeEntityTracker mudForge = new MudForgeEntityTracker();
 	/** State of mudstd.char.stats.* and mudstd.char.skills.* */
 	private final CharTraitsTracker charTraits = new CharTraitsTracker();
+	private final LegacyCharTraits legacyTraits = new LegacyCharTraits();
 	private volatile int lastRoomNum;
 	private volatile int mudForgeRequests;
 	private volatile long lastMudForgeRequest;
@@ -482,12 +528,66 @@ public class GMCPClient implements MUDEventProcessor {
 		if (mudForge.isActive()) {
 			return List.of(event, mudForgeRoomEntities());
 		}
+		// Room content as part of Room.Info (e.g. Apocalypse6)
+		if (info.getObjects() != null || info.getPeople() != null || roomInfoContentSeen) {
+			roomInfoContentSeen = true;
+			roomMobiles = toRoomEntities(info.getPeople(), "ri-p#", "mobile");
+			roomItems   = toRoomEntities(info.getObjects(), "ri-o#", "item");
+			return List.of(event, combinedRoomEntities());
+		}
 		// Not answered yet: ask again a few times (the server may have ignored an early request)
 		if (pipeline != null && mudForgeRequests > 0 && mudForgeRequests < 3
 				&& System.currentTimeMillis() - lastMudForgeRequest > 3000) {
 			requestMudForgeRange();
 		}
 		return List.of(event);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Convert the "objects" or "people" list of Room.Info. Since there are no
+	 * ids, the position in the list makes them unique (two rats may be present).
+	 */
+	private static List<EntityItem> toRoomEntities(List<RoomInfo.RoomContent> list, String idPrefix, String type) {
+		List<EntityItem> items = new ArrayList<>();
+		if (list == null) return items;
+		int i = 0;
+		for (RoomInfo.RoomContent c : list) {
+			String display = c.getDisplayName();
+			if (display == null || display.isBlank()) continue;
+			// "name" holds the keywords to address it in commands
+			items.add(new EntityItem(idPrefix + (i++), display, null, type, c.getName(), List.of()));
+		}
+		return items;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Room.Contents (so far only seen in Realm of Magic). A part that was not
+	 * sent keeps its previous content.
+	 */
+	private PipeEvent rcvRoomContents(RoomContents contents) {
+		if (contents.getChars() != null) {
+			roomMobiles = contentsToEntities(contents.getChars(), "rc-c#", "mobile");
+		}
+		if (contents.getObjects() != null) {
+			roomItems = contentsToEntities(contents.getObjects(), "rc-o#", "item");
+		}
+		return combinedRoomEntities();
+	}
+
+	//-------------------------------------------------------------------
+	private static List<EntityItem> contentsToEntities(List<RoomContents.Entry> list, String idPrefix, String type) {
+		List<EntityItem> items = new ArrayList<>();
+		int i = 0;
+		for (RoomContents.Entry e : list) {
+			i++;
+			// Ids need not be unique (two identical objects) - the position makes them unique
+			String id = idPrefix + i + ((e.getId() != null) ? ("#" + e.getId()) : "");
+			// No actions available from this source
+			items.add(new EntityItem(id, e.getName(), null, type, e.getKeyword(), List.of()));
+		}
+		return items;
 	}
 
 	//-------------------------------------------------------------------
@@ -573,6 +673,28 @@ public class GMCPClient implements MUDEventProcessor {
 	//-------------------------------------------------------------------
 	/** Set once a MUD has reported equipment - from then on, an empty list is news */
 	private boolean equipmentSeen;
+
+	//-------------------------------------------------------------------
+	/**
+	 * Char.Equipment (so far only seen in Apocalypse 6) always contains the complete
+	 * equipment by wear slot. Items held in hand get the type "item.wielded", all
+	 * others "item.worn" - so a UI may pick a hand or a figure as placeholder icon.
+	 */
+	private PipeEvent rcvCharEquipment(CharEquipment equipment) {
+		List<EntityItem> items = new ArrayList<>();
+		if (equipment.getEquipment() != null) {
+			for (Map.Entry<String, CharEquipment.Item> e : equipment.getEquipment().entrySet()) {
+				CharEquipment.Item it = e.getValue();
+				String display = it.getDisplayName();
+				if (display == null || display.isBlank()) continue;
+				String type = CharEquipment.isHandSlot(e.getKey()) ? "item.wielded" : "item.worn";
+				// "name" holds the keywords to address it in commands - no actions available from this source
+				items.add(new EntityItem("eq#" + e.getKey(), display, null, type, it.getName(), List.of()));
+			}
+		}
+		equipmentSeen = true;
+		return new EntityListEvent(EntityListScope.EQUIPMENT, items);
+	}
 
 	//-------------------------------------------------------------------
 	private List<PipeEvent> rcvCharInventory(CharInventory inventory) {

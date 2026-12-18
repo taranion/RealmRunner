@@ -4,6 +4,7 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -24,7 +25,7 @@ import org.prelle.mudevents.ResourceDefinition;
  * - Label displays exclusively "current / max".
  * - Tooltip displays full numeric breakdown.
  */
-public class ResourceBar extends HBox {
+public class ResourceBar extends VBox {
 
     private final String key;
     private String displayName;
@@ -47,20 +48,22 @@ public class ResourceBar extends HBox {
         this.shortName = shortName != null ? shortName : this.displayName;
         this.colorHex = colorHex != null ? colorHex : "#e53935";
 
+        // Name above the track, so long names are not cut off
+        getStyleClass().add("resource-bar");
         setAlignment(Pos.CENTER_LEFT);
-        setSpacing(6);
+        setSpacing(2);
         setPrefWidth(220);
         setMinWidth(130);
 
         lblName = new Label(this.displayName);
-        lblName.setStyle("-fx-font-weight: bold; -fx-font-size: 11px; -fx-pref-width: 5.5em");
-        lblName.setMinWidth(Region.USE_PREF_SIZE);
+        lblName.getStyleClass().add("resource-bar-name");
 
         trackPane = new ResourceTrackPane();
-        trackPane.setStyle("-fx-background-color: -color-border-default, -color-bg-subtle; -fx-background-insets: 0, 1; -fx-background-radius: 3, 2;");
-        trackPane.setPrefHeight(18);
+        trackPane.getStyleClass().add("resource-bar-track");
+        trackPane.setPrefHeight(16);
+        trackPane.setMinHeight(16);
         trackPane.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(trackPane, Priority.ALWAYS);
+        HBox.setHgrow(this, Priority.ALWAYS);
 
         tooltip = new Tooltip();
         tooltip.setShowDelay(Duration.millis(150));
@@ -162,19 +165,31 @@ public class ResourceBar extends HBox {
             baseColor = Color.web("#e53935");
         }
 
+        // The server's color, toned down a little: fully saturated colors
+        // (pure green, pure blue) shout next to the themed panels
+        baseColor = Color.hsb(baseColor.getHue(),
+                Math.min(baseColor.getSaturation(), 0.72),
+                Math.min(Math.max(baseColor.getBrightness(), 0.45), 0.80));
+        Color top = baseColor.deriveColor(0, 0.85, 1.18, 1);
+
         int r = (int) Math.round(baseColor.getRed() * 255);
         int g = (int) Math.round(baseColor.getGreen() * 255);
         int b = (int) Math.round(baseColor.getBlue() * 255);
+        int tr = (int) Math.round(top.getRed() * 255);
+        int tg = (int) Math.round(top.getGreen() * 255);
+        int tb = (int) Math.round(top.getBlue() * 255);
 
-        // Solid current fill
-        trackPane.currentFill.setStyle(String.format("-fx-background-color: rgb(%d, %d, %d); -fx-background-radius: 2;", r, g, b));
+        // Current fill: slight top light, rounded like the track
+        trackPane.currentFill.setStyle(String.format(
+                "-fx-background-color: linear-gradient(to bottom, rgb(%d, %d, %d) 0%%, rgb(%d, %d, %d) 100%%); -fx-background-radius: 6;",
+                tr, tg, tb, r, g, b));
 
         // Exhausted: translucent/lighter fill
-        trackPane.exhaustedFill.setStyle(String.format("-fx-background-color: rgba(%d, %d, %d, 0.45); -fx-background-radius: 2;", r, g, b));
+        trackPane.exhaustedFill.setStyle(String.format("-fx-background-color: rgba(%d, %d, %d, 0.45); -fx-background-radius: 6;", r, g, b));
 
         // Blocked: hatched diagonal stripes
         trackPane.blockedFill.setStyle(String.format(
-                "-fx-background-color: linear-gradient(from 0px 0px to 4px 4px, repeat, rgba(%d, %d, %d, 0.75) 0%%, rgba(%d, %d, %d, 0.75) 70%%, rgba(30, 30, 30, 0.85) 70%%, rgba(30, 30, 30, 0.85) 100%%); -fx-background-radius: 2;",
+                "-fx-background-color: linear-gradient(from 0px 0px to 4px 4px, repeat, rgba(%d, %d, %d, 0.75) 0%%, rgba(%d, %d, %d, 0.75) 70%%, rgba(30, 30, 30, 0.85) 70%%, rgba(30, 30, 30, 0.85) 100%%); -fx-background-radius: 6;",
                 r, g, b, r, g, b
         ));
     }
@@ -186,7 +201,7 @@ public class ResourceBar extends HBox {
         private final Label lblValue = new Label("- / -");
 
         public ResourceTrackPane() {
-            lblValue.setStyle("-fx-font-weight: bold; -fx-font-size: 11px; -fx-text-fill: #ffffff; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.95), 4, 0.8, 0, 0);");
+            lblValue.getStyleClass().add("resource-bar-value");
             lblValue.setAlignment(Pos.CENTER);
             getChildren().addAll(blockedFill, currentFill, exhaustedFill, lblValue);
         }

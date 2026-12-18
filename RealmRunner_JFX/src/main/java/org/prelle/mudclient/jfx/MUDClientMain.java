@@ -21,10 +21,13 @@ import org.prelle.ansi.AParsedElement;
 import org.prelle.ansi.commands.DeviceAttributes;
 import org.prelle.ansi.commands.DeviceAttributes.Variant;
 import org.prelle.realmrunner.network.Config;
-import org.prelle.realmrunner.network.SessionProtocol;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MainConfig;
+import org.prelle.realmrunner.network.PlayHistory;
+import org.prelle.realmrunner.gmcp.ServerHello;
+import org.prelle.mudclient.jfx.theme.AppThemes;
+import org.prelle.mudclient.jfx.theme.ThemeSwitcher;
 import org.prelle.realmrunner.network.SoundManager;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -37,8 +40,6 @@ import com.graphicmud.Localization;
 import com.graphicmud.symbol.DefaultSymbolManager;
 import com.graphicmud.symbol.SymbolManager;
 
-import atlantafx.base.theme.PrimerDark;
-import atlantafx.base.theme.PrimerLight;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -49,7 +50,6 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Alert.AlertType;
-import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -70,6 +70,7 @@ public class MUDClientMain extends Application {
 	}
 
 	private MainConfig mainConfig;
+	private PlayHistory playHistory;
 
 	private SymbolManager symbols;
 
@@ -92,7 +93,8 @@ public class MUDClientMain extends Application {
 
 	private BooleanProperty musicEnabled = new SimpleBooleanProperty(true);
 	private BooleanProperty soundEnabled = new SimpleBooleanProperty(true);
-	private SwitchIconButton btnTheme, btnMusic, btnSound;
+	private SwitchIconButton btnMusic, btnSound;
+	private ThemeSwitcher themeSwitcher;
 	
 	private SoundManager soundManager;
 
@@ -119,6 +121,7 @@ public class MUDClientMain extends Application {
 		try {
 			readConfig();
 			DataFileManager.configure(mainConfig);
+			playHistory = PlayHistory.loadDefault();
 			soundManager = new JavaFXSoundManager();
 			
 			Localization.addPropertiesFrom("Localization");
@@ -132,22 +135,14 @@ public class MUDClientMain extends Application {
 	private void initComponents() {
 		btnMusic = new SwitchIconButton(musicEnabled, "musical-note.png", "no-music.png", "Toggle game music");
 		btnSound = new SwitchIconButton(soundEnabled, "sound-waves.png", "no-sound.png", "Toggle game sounds");
-		btnTheme = new SwitchIconButton(darkMode, "day-mode.png", "night-mode2.png", "Toggle light/dark theme");
+		themeSwitcher = new ThemeSwitcher();
+		themeSwitcher.setOnThemeChanged(AppThemes::saveChoice);
 	}
 
 	//-------------------------------------------------------------------
 	private void initInteractivity() {
-		darkMode.addListener( (_, _, newVal) -> {
-			if (newVal) {
-				Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
-			} else {
-				Application.setUserAgentStylesheet(new PrimerLight().getUserAgentStylesheet());
-			}
-		});
-		
-		btnTheme.setOnAction( (_) -> {
-			darkMode.set(!darkMode.get());
-		});
+		// Views drawing on a canvas (e.g. MapView) follow light/dark
+		AppThemes.addListener(theme -> darkMode.set(theme.dark()));
 		btnMusic.setOnAction( (_) -> {
 			musicEnabled.set(!musicEnabled.get());
 		});
@@ -162,30 +157,32 @@ public class MUDClientMain extends Application {
 	 */
 	@Override
 	public void start(Stage stage) throws Exception {
-        // find more themes in 'atlantafx.base.theme' package
-        Application.setUserAgentStylesheet(new PrimerLight().getUserAgentStylesheet());
-        //Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
 		tabs = new TabPane();
 		// Add welcome pane
 		welcome = new WelcomePane( (name,cfg) -> connectWith(name,cfg, stage));
-		var mainTab = new Tab("New", welcome);
+		var mainTab = new Tab("Start", welcome);
 		mainTab.setClosable(false);
 		tabs.getTabs().add(mainTab);
 		
-		welcome.setData(mainConfig);
+		welcome.setData(mainConfig, playHistory);
 		
-		var button = new Button("My button");
 		initComponents();
 		initInteractivity();
-        HeaderBar.setAlignment(button, Pos.CENTER_LEFT);
-        HeaderBar.setMargin(button, new Insets(5));
         var headerBar = new HeaderBar();
-        headerBar.setLeft(new Label("RealmRunner"));
-        headerBar.setCenter(button);
-        headerBar.setRight(new HBox(0,btnSound,btnMusic,btnTheme));
+        var lbAppName = new Label("RealmRunner");
+        lbAppName.getStyleClass().add("app-header-title");
+        HeaderBar.setAlignment(lbAppName, Pos.CENTER_LEFT);
+        HeaderBar.setMargin(lbAppName, new Insets(0, 0, 0, 12));
+        headerBar.setLeft(lbAppName);
+        var headerTools = new HBox(2, btnSound, btnMusic, themeSwitcher);
+        headerTools.setAlignment(Pos.CENTER_RIGHT);
+        // Safety distance: the switcher looks like window buttons on purpose,
+        // but must not be hit instead of minimize
+        HBox.setMargin(themeSwitcher, new Insets(0, 28, 0, 14));
+        headerBar.setRight(headerTools);
 
         var root = new BorderPane();
-        root.setStyle("-fx-background: #afafbf;");
+        root.getStyleClass().add("app-layout");
         root.setTop(headerBar);
         root.setCenter(tabs);
 
@@ -195,6 +192,8 @@ public class MUDClientMain extends Application {
 		if (customCss != null) {
 			scene.getStylesheets().add(customCss.toExternalForm());
 		}
+		AppThemes.apply(scene, AppThemes.savedOrDefault());
+		themeSwitcher.refresh();
 		stage.setScene(scene);
 		stage.setWidth(1500);
        
@@ -247,7 +246,8 @@ public class MUDClientMain extends Application {
 
 	//-------------------------------------------------------------------
 	private static URI getTargetURI(Config cfg) {
-		if (cfg.getProtocol()==SessionProtocol.WEBSOCKET && cfg.getUrl()!=null) {
+		// An explicit URL also carries the scheme (e.g. telnets:// for TLS)
+		if (cfg.getUrl()!=null) {
 			return cfg.getUrl();
 		}
 		return URI.create("telnet://"+cfg.getServer()+":"+cfg.getPort());
@@ -269,7 +269,15 @@ public class MUDClientMain extends Application {
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")
 					.build();
 			if (session!=null) {
-				Tab tab = new Tab(connectWith.getServer(), ui);
+				// Tab title: the name the server announces (GMCP Core.Hello sent by the server),
+				// otherwise the name of the world, otherwise the host name
+				String title = (name!=null && !name.isBlank()) ? name : connectWith.getServer();
+				Tab tab = new Tab(title, ui);
+				if (session.getGMCP()!=null) {
+					session.getGMCP().registerGlobalListener(cmd ->
+						ServerHello.extractName(cmd).ifPresent(announced ->
+							Platform.runLater(() -> tab.setText(announced))));
+				}
 				tab.setOnClosed(_ -> {
 					logger.log(Level.INFO, "User is closing tab for session {0}", session);
 					session.close();
@@ -278,6 +286,11 @@ public class MUDClientMain extends Application {
 				tabs.getTabs().add(tab);
 				tabs.getSelectionModel().select(tab);
 				sessionTabs.put(session, tab);
+				// Remember for "Continue" on the start screen
+				if (playHistory!=null) {
+					playHistory.recordPlay(name, connectWith);
+					welcome.setData(mainConfig, playHistory);
+				}
 				
 				logger.log(Level.INFO, session.getPipeline().toString());
 				session.setSessionListener(sess -> {

@@ -53,11 +53,12 @@
 
 .entities-title,
 .room-entities-title {
-    -fx-font-size: 14px;
+    /* Same heading style for all side panels: left aligned */
+    -fx-font-size: 15px;
     -fx-font-weight: bold;
     -fx-text-fill: -color-fg-default;
-    -fx-padding: 6px 6px 4px 6px;
-    -fx-alignment: center;
+    -fx-padding: 2px 4px 8px 4px;
+    -fx-alignment: center-left;
 }
 
 .entities-scroll,
@@ -142,11 +143,12 @@
 }
 
 .active-effects-title {
-    -fx-font-size: 14px;
+    /* Same heading style for all side panels: left aligned */
+    -fx-font-size: 15px;
     -fx-font-weight: bold;
     -fx-text-fill: -color-fg-default;
-    -fx-padding: 6px 6px 4px 6px;
-    -fx-alignment: center;
+    -fx-padding: 2px 4px 8px 4px;
+    -fx-alignment: center-left;
 }
 
 .active-effects-scroll {
@@ -346,4 +348,184 @@
 
 .traits-matrix .traits-cell {
     -fx-padding: 2px 4px;
+}
+
+/* ================================================================== */
+/* Start screen (WelcomePane). Theme neutral - built on AtlantaFX      */
+/* tokens; the glass and neu themes restyle .rr-card and friends.      */
+/* ================================================================== */
+.root {
+    /* Tokens the theme sheets may refine */
+    -color-fg-on-accent: -color-fg-emphasis;
+    -color-highlight:    -color-danger-fg;
+}
+
+.welcome-pane,
+.welcome-pane > .viewport {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+.welcome-content {
+    -fx-padding: 20 32 32 32;
+}
+
+/* Cards: hero banner and tiles of recently played worlds */
+.rr-card {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 12;
+    -fx-border-color: -color-border-default;
+    -fx-border-radius: 12;
+}
+.rr-hero {
+    -fx-padding: 18 22 18 18;
+    -fx-cursor: hand;
+    -fx-min-height: 210;
+}
+.rr-tile {
+    -fx-padding: 12 16 12 14;
+    -fx-cursor: hand;
+    -fx-min-height: 92;
+}
+.rr-tile:hover,
+.rr-hero:hover {
+    -fx-border-color: -color-accent-emphasis;
+}
+.rr-tile:focused,
+.rr-hero:focused {
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-width: 2;
+}
+.hero-picture {
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 10;
+    -fx-padding: 0;
+}
+.hero-kicker {
+    -fx-text-fill: -color-accent-fg;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+.hero-title {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 28px;
+    -fx-font-weight: bold;
+}
+.tile-name {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+}
+.tile-meta {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 12.5px;
+}
+.rr-monogram {
+    -fx-text-fill: #ffffff;
+    -fx-font-weight: bold;
+}
+
+/* Finder: directory of MUD servers */
+.directory-list .list-cell {
+    -fx-padding: 8 10 8 10;
+}
+.finder-name {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+.finder-rating {
+    -fx-text-fill: -color-accent-fg;
+    -fx-font-size: 13px;
+}
+.feature-badge {
+    -fx-background-color: -color-accent-subtle;
+    -fx-text-fill: -color-accent-fg;
+    -fx-background-radius: 4;
+    -fx-padding: 1 6 1 6;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.feature-badge.tls-badge {
+    -fx-background-color: -color-success-emphasis;
+    -fx-text-fill: -color-fg-on-accent;
+}
+.gmcp-supported {
+    -fx-text-fill: -color-success-fg;
+    -fx-font-weight: bold;
+}
+.gmcp-unsupported {
+    -fx-text-fill: -color-fg-muted;
+}
+
+/* Theme switcher in the header bar */
+.theme-switcher {
+    -fx-spacing: 2;
+    -fx-padding: 0 8 0 8;
+}
+.theme-switcher .theme-switcher-button {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-font-size: 15px;
+    -fx-padding: 2 9 2 9;
+    -fx-effect: null;
+}
+.theme-switcher .theme-switcher-button:hover {
+    -fx-background-color: -color-bg-subtle;
+}
+.app-header-title {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+/* ================================================================== */
+/* Game view (MUDSessionUserInterfaceJFX)                              */
+/* ================================================================== */
+.panel-card {
+    -fx-padding: 12;
+}
+/* Channels and console: one dark screen with a bezel. The terminal stays
+   black for ANSI colors; the bezel lets it sit on the themed ground. */
+.terminal-card {
+    -fx-background-color: #2a3238, #0b0e10;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 14, 13;
+    -fx-padding: 8;
+    -fx-effect: dropshadow(gaussian, -color-shadow-default, 18, 0, 0, 6);
+}
+.terminal-card .channel-tabs,
+.terminal-card .channel-tabs > .tab-content-area {
+    -fx-background-color: transparent;
+}
+
+/* Resource bars: name above, rounded track */
+.resource-bar-name {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.resource-bar-track {
+    -fx-background-color: -color-border-default, -color-bg-inset;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 7, 6;
+}
+.resource-bar-value {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #ffffff;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.75), 3, 0.6, 0, 0);
+}
+.terminal-card .channel-tabs > .tab-header-area,
+.terminal-card .channel-tabs > .tab-header-area > .tab-header-background {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+/* The bezel is dark in every theme: light labels for unselected tabs.
+   The selected tab gets the theme's tab background, so it keeps the theme's
+   text color (dark in light mode, light in dark mode). */
+.terminal-card .channel-tabs > .tab-header-area .tab .tab-label {
+    -fx-text-fill: #9fb0b8;
+}
+.terminal-card .channel-tabs > .tab-header-area .tab:selected .tab-label {
+    -fx-text-fill: -color-fg-default;
 }

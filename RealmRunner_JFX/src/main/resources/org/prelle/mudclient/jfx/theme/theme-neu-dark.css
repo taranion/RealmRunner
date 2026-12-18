@@ -1,0 +1,39 @@
+/*
+ * Theme "neu-dark" - Neumorphism, dark (base: PrimerDark).
+ * Only tokens here; the rules are in neumorph.css.
+ */
+@import "neumorph.css";
+
+.root {
+	/* --- AtlantaFX tokens ------------------------------------------ */
+	-color-bg-default:     #2a2f36;
+	-color-bg-overlay:     #30353d;
+	-color-bg-subtle:      #30353d;
+	-color-bg-inset:       #262a30;
+	/* Text: soft, not white */
+	-color-fg-default:     #c5ced8;
+	-color-fg-muted:       #959fab;
+	-color-fg-subtle:      #8893a0;
+	-color-fg-emphasis:    #10161b;
+	-color-border-default: rgba(255,255,255,0.12);
+	-color-border-muted:   rgba(255,255,255,0.08);
+	-color-border-subtle:  rgba(255,255,255,0.05);
+	/* Brand: muted, one accent at a time */
+	-color-accent-fg:        #4fd6c2;
+	-color-accent-emphasis:  #3cc9b5;
+	-color-accent-muted:     rgba(60,201,181,0.35);
+	-color-accent-subtle:    rgba(60,201,181,0.14);
+	-color-success-fg:       #5ad6ab;
+	-color-success-emphasis: #43c99d;
+	-color-danger-fg:        #ef6a6a;
+	-color-warning-fg:       #f0a74a;
+	-color-shadow-default:   #15181c;
+	-color-highlight:        #e05aa9;
+
+	/* --- Family "neu" (rules in neumorph.css) ---------------------- */
+	-neu-surface:      #2a2f36;
+	-neu-shadow-dark:  #15181c;
+	-neu-shadow-light: #3c434d;
+	-neu-halo:         rgba(255,255,255,0.08);
+	-neu-inset:        #262a30;
+}

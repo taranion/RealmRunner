@@ -1,0 +1,53 @@
+/*
+ * Theme "glass-dark" - glass on a dark teal ground (base: PrimerDark).
+ * Only tokens here; the rules are in glass.css.
+ */
+@import "glass.css";
+
+.root {
+	/* --- AtlantaFX tokens ------------------------------------------ */
+	-color-bg-default:     #0b1d21;
+	-color-bg-overlay:     rgba(10,28,32,0.96);
+	-color-bg-subtle:      rgba(255,255,255,0.06);
+	-color-bg-inset:       rgba(0,0,0,0.30);
+	-color-fg-default:     #e3f4f1;
+	-color-fg-muted:       #9fc0bb;
+	-color-fg-subtle:      #86a6a1;
+	-color-fg-emphasis:    #04201b;
+	-color-fg-on-accent:   #04201b;
+	-color-border-default: rgba(150,255,235,0.24);
+	-color-border-muted:   rgba(150,255,235,0.16);
+	-color-border-subtle:  rgba(150,255,235,0.10);
+	-color-accent-fg:        #3ff0d2;
+	-color-accent-emphasis:  #19e6c8;
+	-color-accent-muted:     rgba(25,230,200,0.40);
+	-color-accent-subtle:    rgba(25,230,200,0.16);
+	-color-success-fg:       #4ef0a0;
+	-color-success-emphasis: #2ee6a6;
+	-color-danger-fg:        #ff6b6b;
+	-color-warning-fg:       #ffb454;
+	-color-shadow-default:   rgba(0,0,0,0.55);
+	-color-highlight:        #ff3fd0;
+
+	/* --- Family "glass" (rules in glass.css) ----------------------- */
+	-glass-ground-1:     radial-gradient(center 82% 18%, radius 42%, rgba(255,63,208,0.22) 0%, rgba(255,63,208,0) 100%);
+	-glass-ground-2:     radial-gradient(center 12% 88%, radius 48%, rgba(25,230,200,0.20) 0%, rgba(25,230,200,0) 100%);
+	-glass-ground-base:  linear-gradient(to bottom right, #0d2a2f 0%, #071518 55%, #1b0d20 100%);
+	-glass-shell-tint:   rgba(10,40,44,0.30);
+	-glass-shell:        linear-gradient(to bottom right, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.03) 60%);
+	-glass-sheen:        linear-gradient(to bottom right, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0) 9%);
+	-glass-plate:        rgba(8,24,28,0.70);
+	-glass-plate-dense:  rgba(8,24,28,0.86);
+	-glass-edge:         linear-gradient(to bottom right, rgba(255,255,255,0.32) 0%, rgba(150,255,235,0.08) 100%);
+	-glass-edge-inner:   rgba(150,255,235,0.12);
+	-glass-shadow:       rgba(0,0,0,0.55);
+	-glass-input:        rgba(0,0,0,0.38);
+	-glass-button:       rgba(255,255,255,0.08);
+	-glass-button-sheen: linear-gradient(to bottom, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 45%);
+	-glass-hover:        rgba(25,230,200,0.16);
+	-glass-pressed:      rgba(25,230,200,0.30);
+	-glass-selected:     rgba(25,230,200,0.24);
+	-glass-row-odd:      rgba(255,255,255,0.03);
+	-glass-hero-picture: linear-gradient(to bottom right, rgba(13,42,47,0.85) 0%, rgba(27,13,32,0.85) 100%);
+	-glass-thumb:        rgba(150,255,235,0.25);
+}
