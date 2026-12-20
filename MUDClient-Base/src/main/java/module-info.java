@@ -1,6 +1,7 @@
 module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.network;
 	exports org.prelle.realmrunner.debug;
+	exports org.prelle.realmrunner.link;
 	exports org.prelle.realmrunner.directory;
 	exports org.prelle.realmrunner.feature.translate;
 	exports org.prelle.realmrunner.feature.tts;
@@ -31,6 +32,7 @@ module org.prelle.mud.client.base {
 	requires java.net.http;
 	requires transitive java.desktop;
 	requires jlayer;
+	requires org.chocosolver.solver;
 
 	uses org.prelle.realmrunner.directory.MudDirectorySource;
 	provides org.prelle.realmrunner.directory.MudDirectorySource with org.prelle.realmrunner.directory.LocitermSource;

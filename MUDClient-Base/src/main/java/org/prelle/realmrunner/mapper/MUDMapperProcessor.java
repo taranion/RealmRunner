@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -46,11 +47,13 @@ import org.prelle.mudevents.game.UserTypedEvent;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
 import org.prelle.realmrunner.mapper.graph.Direction;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
+import org.prelle.realmrunner.mapper.graph.MapGraphListener;
 import org.prelle.realmrunner.mapper.graph.NukeFireMapAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomInfoAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomMapAdapter;
 import org.prelle.realmrunner.mapper.graph.RoomNode;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
+import org.prelle.realmrunner.mapper.graph.WorldMapPersistence;
 import org.prelle.realmrunner.mapper.mmp.MMPMapAdapter;
 import org.prelle.realmrunner.mapper.mmp.MUDMappingProtocol;
 import org.prelle.telnet.mud.MUDServerDataProtocol.MSDPSubscribeVariable;
@@ -105,6 +108,16 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     private volatile Direction pendingDirection;
     private volatile String lastZoneId;
     private volatile String lastRoomId;
+
+    // Persistence state (disabled when mapsDir is null)
+    private volatile Path mapsDir;
+    private final Set<String> dirtyZones = ConcurrentHashMap.newKeySet();
+    private volatile boolean worldMetaDirty;
+    private ScheduledFuture<?> autoSaveTask;
+    private ScheduledFuture<?> quickSaveTask;
+    private final Set<String> watchedZones = ConcurrentHashMap.newKeySet();
+    private final Map<String, Map<String, WorldMapPersistence.RawRoomDto>> rawRoomsByZone = new ConcurrentHashMap<>();
+    private final Set<String> dirtyRawZones = ConcurrentHashMap.newKeySet();
 
     //-------------------------------------------------------------------
     private static SSLContext createTrustAllSSLContext() {
@@ -163,6 +176,204 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     //-------------------------------------------------------------------
     public WorldMap getWorldMap() {
         return worldMap;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Enable automatic JSON persistence under {@code mapsDir}, loading any
+     * previously saved world/zone files and starting periodic auto-save.
+     */
+    public synchronized void configurePersistence(Path mapsDir) {
+        if (mapsDir == null) return;
+        this.mapsDir = mapsDir;
+        WorldMapPersistence.load(worldMap, mapsDir);
+        for (MapGraph graph : worldMap.getAllZoneGraphs()) {
+            ensureZoneListener(graph);
+        }
+        if (autoSaveTask != null) {
+            autoSaveTask.cancel(false);
+        }
+        autoSaveTask = debounceScheduler.scheduleAtFixedRate(
+                this::saveNow, 30, 30, TimeUnit.SECONDS);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Immediately persist all dirty zones and world metadata if persistence is configured.
+     */
+    public synchronized void saveNow() {
+        Path dir = this.mapsDir;
+        if (dir == null) return;
+        for (MapGraph graph : worldMap.getAllZoneGraphs()) {
+            String zid = graph.getZoneId();
+            if (zid != null && watchedZones.add(zid)) {
+                attachDirtyListener(graph, zid);
+                if (!graph.isEmpty()) {
+                    dirtyZones.add(zid);
+                    worldMetaDirty = true;
+                }
+            }
+        }
+        if (dirtyZones.isEmpty() && !worldMetaDirty && dirtyRawZones.isEmpty()) return;
+
+        List<String> toSave = new ArrayList<>(dirtyZones);
+        boolean saveMeta = worldMetaDirty;
+        dirtyZones.clear();
+        worldMetaDirty = false;
+        try {
+            if (!toSave.isEmpty() || saveMeta) {
+                WorldMapPersistence.saveZones(worldMap, dir, toSave, saveMeta);
+            }
+        } catch (Exception e) {
+            // Re-mark dirty so the next cycle retries
+            dirtyZones.addAll(toSave);
+            if (saveMeta) worldMetaDirty = true;
+            logger.log(Level.WARNING, "Failed to persist map data to {0}: {1}", dir, e.getMessage());
+        }
+
+        if (!dirtyRawZones.isEmpty()) {
+            List<String> rawToSave = new ArrayList<>(dirtyRawZones);
+            dirtyRawZones.clear();
+            for (String zid : rawToSave) {
+                Map<String, WorldMapPersistence.RawRoomDto> rooms = rawRoomsByZone.get(zid);
+                if (rooms == null || rooms.isEmpty()) continue;
+                WorldMapPersistence.RawZoneDto dto = new WorldMapPersistence.RawZoneDto();
+                dto.zoneId = zid;
+                synchronized (rooms) {
+                    dto.rooms.addAll(rooms.values());
+                }
+                try {
+                    WorldMapPersistence.saveRawZone(dto, WorldMapPersistence.rawZoneFile(dir, zid));
+                } catch (Exception e) {
+                    dirtyRawZones.add(zid);
+                    logger.log(Level.WARNING, "Failed to persist raw zone {0}: {1}", zid, e.getMessage());
+                }
+            }
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private void recordRawRoomInfo(String zoneId, RoomInfo roomInfo, String resolvedRoomId) {
+        Path dir = this.mapsDir;
+        if (dir == null || zoneId == null || zoneId.isBlank() || roomInfo == null || resolvedRoomId == null) {
+            return;
+        }
+        Map<String, WorldMapPersistence.RawRoomDto> rooms = rawRoomsByZone.computeIfAbsent(zoneId, zid -> {
+            Map<String, WorldMapPersistence.RawRoomDto> loaded = Collections.synchronizedMap(new LinkedHashMap<>());
+            WorldMapPersistence.RawZoneDto existing = WorldMapPersistence.loadRawZone(WorldMapPersistence.rawZoneFile(dir, zid));
+            if (existing != null && existing.rooms != null) {
+                for (WorldMapPersistence.RawRoomDto r : existing.rooms) {
+                    if (r != null && r.id != null && !r.id.isBlank()) {
+                        loaded.put(r.id, r);
+                    }
+                }
+            }
+            return loaded;
+        });
+
+        Map<String, String> rawExits = new LinkedHashMap<>();
+        if (roomInfo.getExits() != null) {
+            for (Map.Entry<String, Integer> entry : roomInfo.getExits().entrySet()) {
+                String key = entry.getKey();
+                String target = null;
+                if (roomInfo.getIdexits() != null) {
+                    String idExit = roomInfo.getIdexits().get(key);
+                    if (idExit != null && !idExit.isBlank() && !"0".equals(idExit.trim())) {
+                        target = idExit.trim();
+                    }
+                }
+                if (target == null && entry.getValue() != null && entry.getValue() != 0) {
+                    target = String.valueOf(entry.getValue());
+                }
+                if (target != null) {
+                    rawExits.put(key, target);
+                }
+            }
+        }
+
+        String terrain = roomInfo.getTerrain();
+        if (terrain == null || terrain.isBlank()) {
+            terrain = roomInfo.getEnvironment();
+        }
+        if (terrain != null && !terrain.isBlank()) {
+            terrain = terrain.trim();
+        } else {
+            terrain = null;
+        }
+
+        WorldMapPersistence.RawRoomDto updated = new WorldMapPersistence.RawRoomDto(resolvedRoomId, roomInfo.getName(), terrain, rawExits);
+        synchronized (rooms) {
+            WorldMapPersistence.RawRoomDto prev = rooms.get(resolvedRoomId);
+            if (prev == null
+                    || !Objects.equals(prev.name, updated.name)
+                    || !Objects.equals(prev.terrain, updated.terrain)
+                    || !Objects.equals(prev.exits, updated.exits)) {
+                rooms.put(resolvedRoomId, updated);
+                dirtyRawZones.add(zoneId);
+            }
+        }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Flush any unsaved map data and stop background scheduling.
+     */
+    public synchronized void shutdown() {
+        if (autoSaveTask != null) {
+            autoSaveTask.cancel(false);
+            autoSaveTask = null;
+        }
+        if (quickSaveTask != null) {
+            quickSaveTask.cancel(false);
+            quickSaveTask = null;
+        }
+        saveNow();
+        debounceScheduler.shutdownNow();
+    }
+
+    //-------------------------------------------------------------------
+    private void ensureZoneListener(MapGraph graph) {
+        if (mapsDir == null || graph == null || graph.getZoneId() == null) return;
+        String zoneId = graph.getZoneId();
+        if (!watchedZones.add(zoneId)) return;
+        attachDirtyListener(graph, zoneId);
+    }
+
+    //-------------------------------------------------------------------
+    private void attachDirtyListener(MapGraph graph, String zoneId) {
+        graph.addListener(new MapGraphListener() {
+            @Override
+            public void onRoomUpdated(RoomNode room) {
+                dirtyZones.add(zoneId);
+            }
+
+            @Override
+            public void onRoomRemoved(String roomId) {
+                dirtyZones.add(zoneId);
+            }
+
+            @Override
+            public void onGraphCleared() {
+                dirtyZones.add(zoneId);
+                worldMetaDirty = true;
+            }
+        });
+    }
+
+    //-------------------------------------------------------------------
+    private void markZoneDirty(MapGraph graph) {
+        if (mapsDir == null || graph == null || graph.getZoneId() == null) return;
+        ensureZoneListener(graph);
+        dirtyZones.add(graph.getZoneId());
+    }
+
+    //-------------------------------------------------------------------
+    private synchronized void scheduleQuickSave() {
+        if (mapsDir == null || debounceScheduler.isShutdown()) return;
+        if (quickSaveTask != null && !quickSaveTask.isDone()) {
+            quickSaveTask.cancel(false);
+        }
+        quickSaveTask = debounceScheduler.schedule(this::saveNow, 2, TimeUnit.SECONDS);
     }
 
     //-------------------------------------------------------------------
@@ -651,8 +862,21 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             return handleMudForge(mudForgeEntities.apply(view), view.getDoors(), view.getKinds());
         } else if (cmd instanceof org.prelle.mud4j.gmcp.mudforge.MudForgeMapUpdate upd) {
             return handleMudForge(mudForgeEntities.apply(upd), upd.getDoors(), upd.getKinds());
+        } else if (cmd.getCommandName() != null && cmd.getCommandName().equalsIgnoreCase("mudstd.room.terrain")) {
+            return handleMudStdRoomTerrain(cmd.getPayload());
         }
         return null;
+    }
+
+    //-------------------------------------------------------------------
+    private MapUpdateEvent handleMudStdRoomTerrain(String payload) {
+        if (!worldMap.getTerrainPalette().loadMudStdJson(payload)) {
+            return null;
+        }
+        worldMetaDirty = true;
+        MapGraph graph = worldMap.getCurrentZoneGraph();
+        RoomNode current = (graph != null) ? graph.getCurrentRoom() : null;
+        return new MapUpdateEvent(worldMap, graph, current, false, null);
     }
 
     //-------------------------------------------------------------------
@@ -672,6 +896,9 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.updateOccupants(graph, mudForgeEntities, changedRooms);
         org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.applyDoors(graph, doors);
         org.prelle.realmrunner.mapper.graph.MudForgeMapAdapter.applyKinds(graph, kinds);
+        if ((doors != null && !doors.isEmpty()) || (kinds != null && !kinds.isEmpty())) {
+            markZoneDirty(graph);
+        }
         return new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null);
     }
 
@@ -687,6 +914,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         if (graph == null) {
             return null;
         }
+        markZoneDirty(graph);
         return new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null);
     }
 
@@ -706,6 +934,11 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         String newZoneId = activeGraph.getZoneId();
         boolean zoneChanged = (lastZoneId != null && !lastZoneId.equals(newZoneId));
         this.lastZoneId = newZoneId;
+        markZoneDirty(activeGraph);
+        if (zoneChanged) {
+            worldMetaDirty = true;
+            scheduleQuickSave();
+        }
 
         RoomNode current = activeGraph.getCurrentRoom();
         this.lastRoomId = (current != null) ? current.getId() : null;
@@ -729,9 +962,15 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         String newZoneId = activeGraph.getZoneId();
         boolean zoneChanged = (lastZoneId != null && !lastZoneId.equals(newZoneId));
         this.lastZoneId = newZoneId;
+        markZoneDirty(activeGraph);
+        if (zoneChanged) {
+            worldMetaDirty = true;
+            scheduleQuickSave();
+        }
 
         RoomNode current = activeGraph.getCurrentRoom();
         this.lastRoomId = (current != null) ? current.getId() : null;
+        recordRawRoomInfo(newZoneId, roomInfo, this.lastRoomId);
 
         // Check for attached MMP zone map
         if (roomInfo.getMap() != null && !roomInfo.getMap().isBlank()) {
@@ -768,6 +1007,8 @@ public class MUDMapperProcessor implements MUDEventProcessor {
                                 try {
                                     MUDMappingProtocol mmp = MMPMapAdapter.read(response.body());
                                     MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
+                                    markZoneDirty(graph);
+                                    scheduleQuickSave();
                                     loadedMapUrls.add(cleanUrl);
                                     pendingMapUrls.remove(cleanUrl);
                                     logger.log(Level.INFO, "Successfully loaded MMP map from {0} ({1} rooms in zone {2})",
@@ -800,6 +1041,8 @@ public class MUDMapperProcessor implements MUDEventProcessor {
                         try (InputStream in = Files.newInputStream(path)) {
                             MUDMappingProtocol mmp = MMPMapAdapter.read(in);
                             MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
+                            markZoneDirty(graph);
+                            scheduleQuickSave();
                             loadedMapUrls.add(cleanUrl);
                             pendingMapUrls.remove(cleanUrl);
                             logger.log(Level.INFO, "Loaded local MMP map from {0} ({1} rooms)", cleanUrl, mmp.getRooms() != null ? mmp.getRooms().size() : 0);

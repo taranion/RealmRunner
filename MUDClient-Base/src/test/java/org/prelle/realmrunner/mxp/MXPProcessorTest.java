@@ -3,6 +3,7 @@ package org.prelle.realmrunner.mxp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -10,6 +11,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.prelle.ansi.commands.xterm.XtermTextParameter;
+import org.prelle.realmrunner.link.MUDLink;
 import org.prelle.ansi.C0Code;
 import org.prelle.ansi.C0Fragment;
 import org.prelle.ansi.ControlSequenceFragment;
@@ -123,6 +126,83 @@ public class MXPProcessorTest {
 		assertEquals("go north", links.get(0).href());
 		assertEquals("Go north", links.get(0).hint());
 		assertEquals("north", links.get(0).text());
+	}
+
+	//-------------------------------------------------------------------
+	/** URIs of the OSC 8 sequences, in order - "" for the end of a link */
+	private static List<String> osc8(List<PipeEvent> events) {
+		List<String> uris = new ArrayList<>();
+		for (PipeEvent ev : events) {
+			if (ev instanceof ANSIEvent ansi && ansi.getFragment() instanceof XtermTextParameter osc
+					&& osc.getData().startsWith("8;")) {
+				uris.add(osc.getData().substring(osc.getData().indexOf(';', 2) + 1));
+			}
+		}
+		return uris;
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void sendLinkBecomesOsc8Hyperlink() {
+		List<PipeEvent> result = feed(secureLine(), text("Exits: <send href=\"go north\" hint='Go north'>north</send>!"));
+		List<String> uris = osc8(result);
+		assertEquals(2, uris.size(), uris.toString());
+		MUDLink link = MUDLink.parse(uris.get(0));
+		assertEquals("send:go%20north", link.uri());
+		assertEquals("Go north", link.tooltip());
+		assertEquals("", uris.get(1));
+		// The link text is between start and end
+		int start = -1, end = -1, text = -1;
+		for (int i = 0; i < result.size(); i++) {
+			if (result.get(i) instanceof ANSIEvent a && a.getFragment() instanceof XtermTextParameter) {
+				if (start < 0) start = i; else end = i;
+			}
+			if (result.get(i) instanceof ANSIEvent a && a.getFragment() instanceof PrintableFragment p && p.getText().equals("north")) text = i;
+		}
+		assertTrue(start < text && text < end, "OSC 8 must surround the text: " + result);
+		assertEquals("Exits: north!", printed(result));
+
+		// Encoded as ESC ] 8 ; ; URI ESC \
+		String raw = new String(result.get(start).asRawData(), java.nio.charset.StandardCharsets.US_ASCII);
+		assertEquals("\u001b]8;;" + uris.get(0) + "\u001b\\", raw);
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void linkTextFromSeveralEvents() {
+		// The URI needs the text (no href), which arrives in separate events
+		List<PipeEvent> first = feed(secureLine(), text("<send>lo"));
+		assertEquals("", printed(first), "Link content is held back until the link ends");
+		List<PipeEvent> result = feed(text("ok</send>"));
+		assertEquals("look", printed(result));
+		assertEquals("send:look", MUDLink.parse(osc8(result).get(0)).uri());
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void unclosedLinkEndsAtLineEnd() {
+		List<PipeEvent> result = feed(secureLine(), text("<send href='look'>Look"), cr(), lf());
+		assertEquals("Look", printed(result));
+		assertEquals(2, osc8(result).size());
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void multipleCommandsBecomeMenu() {
+		List<PipeEvent> result = feed(secureLine(),
+				text("<send href=\"help|help index\" hint=\"click to see menu|help|help index\">H</send>"));
+		MUDLink link = MUDLink.parse(osc8(result).get(0));
+		assertTrue(link.opensMenuOnClick(), "MXP opens the menu on click");
+		assertEquals("click to see menu", link.tooltip());
+		assertEquals(List.of(new MUDLink.MenuEntry("help", "send:help"), new MUDLink.MenuEntry("help index", "send:help%20index")),
+				link.menu());
+
+		// Hints only label the entries
+		result = feed(secureLine(), text("<send href=\"buy|list\" hint=\"Buy it|List it\" prompt>sword</send>"));
+		link = MUDLink.parse(osc8(result).get(0));
+		assertNull(link.tooltip());
+		assertEquals(List.of(new MUDLink.MenuEntry("Buy it", "prompt:buy"), new MUDLink.MenuEntry("List it", "prompt:list")),
+				link.menu());
 	}
 
 	//-------------------------------------------------------------------
@@ -293,6 +373,28 @@ public class MXPProcessorTest {
 		List<PipeEvent> result = feed(secureLine(), text("<RName>Temple of Midgaard</RName>"));
 		assertEquals("Temple of Midgaard", printed(result));
 		assertTrue(ofType(result, MXPLinkEvent.class).isEmpty());
+	}
+
+	//-------------------------------------------------------------------
+	@Test
+	void redefinitionReplacesDeclaration() {
+		feed(secureLine(), text("<!ELEMENT Ex '<SEND>'>"), cr(), lf(),
+			secureLine(), text("<!ELEMENT RName FLAG='RoomName'>"), cr(), lf());
+		List<PipeEvent> result = feed(secureLine(), text("<!ELEMENT Ex '<SEND PROMPT>'>"), cr(), lf());
+
+		MXPDefinitionsEvent defs = ofType(result, MXPDefinitionsEvent.class).get(0);
+		assertEquals("<!ELEMENT Ex '<SEND PROMPT>'>", defs.latest());
+		assertEquals(2, defs.all().size());
+		// Replaced at its original position
+		assertEquals("<!ELEMENT Ex '<SEND PROMPT>'>\n<!ELEMENT RName FLAG='RoomName'>", defs.allAsText());
+		assertEquals(defs.allAsText(), mxp.getDefinitions());
+		// Debug output only shows the latest declaration
+		assertFalse(defs.toString().contains("RName"));
+
+		result = feed(secureLine(), text("<!ELEMENT Ex DELETE>"), cr(), lf());
+		defs = ofType(result, MXPDefinitionsEvent.class).get(0);
+		assertEquals("<!ELEMENT Ex DELETE>", defs.latest());
+		assertEquals("<!ELEMENT RName FLAG='RoomName'>", defs.allAsText());
 	}
 
 	//-------------------------------------------------------------------

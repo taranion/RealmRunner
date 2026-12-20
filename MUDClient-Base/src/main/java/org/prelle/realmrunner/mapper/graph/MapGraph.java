@@ -62,6 +62,12 @@ public class MapGraph {
         return serverYSign;
     }
 
+    public void setServerYSign(int sign) {
+        if (sign == 1 || sign == -1) {
+            this.serverYSign = sign;
+        }
+    }
+
     public boolean isServerYSignKnown() {
         return serverYSignKnown;
     }
@@ -106,6 +112,127 @@ public class MapGraph {
         if (coord != null && rooms.containsKey(room.getId())) {
             spatialIndex.put(coord, room.getId());
         }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Atomically apply new coordinates to a batch of rooms, keeping
+     * {@code spatialIndex} consistent and notifying listeners once per changed room.
+     */
+    public synchronized void applyCoordinates(Map<RoomNode, Coord3D> newCoords) {
+        if (newCoords == null || newCoords.isEmpty()) return;
+        List<RoomNode> changed = new ArrayList<>();
+        for (Map.Entry<RoomNode, Coord3D> entry : newCoords.entrySet()) {
+            RoomNode room = entry.getKey();
+            Coord3D next = entry.getValue();
+            if (room == null || !rooms.containsKey(room.getId())) continue;
+            Coord3D old = room.getCoord();
+            if (old != null) {
+                spatialIndex.remove(old, room.getId());
+            }
+            if (!java.util.Objects.equals(old, next)) {
+                changed.add(room);
+            }
+        }
+        for (Map.Entry<RoomNode, Coord3D> entry : newCoords.entrySet()) {
+            RoomNode room = entry.getKey();
+            Coord3D next = entry.getValue();
+            if (room == null || !rooms.containsKey(room.getId())) continue;
+            room.setCoord(next);
+            if (next != null) {
+                spatialIndex.put(next, room.getId());
+            }
+        }
+        for (RoomNode room : changed) {
+            fireRoomUpdated(room);
+        }
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Ensure {@code target} on its Z-level is unoccupied by slicing the grid
+     * between the origin room and {@code target}, shifting the half-plane
+     * containing {@code target} by one cell in {@code direction}.
+     * <p>
+     * For diagonal directions, the axis that shifts fewer rooms is chosen.
+     *
+     * @param target    Coordinate that needs to be vacated
+     * @param direction Movement direction leading into {@code target}
+     * @return {@code true} if rooms were shifted, {@code false} otherwise
+     */
+    public synchronized boolean makeSpaceAt(Coord3D target, Direction direction) {
+        if (target == null || direction == null) return false;
+        if (getRoomAt(target) == null) return false;
+
+        int dx = Integer.signum(direction.getDx());
+        int dy = Integer.signum(direction.getDy());
+        if (dx == 0 && dy == 0) return false;
+
+        List<RoomNode> toShift;
+        int shiftX = 0;
+        int shiftY = 0;
+
+        if (dx != 0 && dy != 0) {
+            List<RoomNode> alongX = collectHalfPlaneX(target, dx);
+            List<RoomNode> alongY = collectHalfPlaneY(target, dy);
+            if (alongX.size() <= alongY.size()) {
+                toShift = alongX;
+                shiftX = dx;
+            } else {
+                toShift = alongY;
+                shiftY = dy;
+            }
+        } else if (dx != 0) {
+            toShift = collectHalfPlaneX(target, dx);
+            shiftX = dx;
+        } else {
+            toShift = collectHalfPlaneY(target, dy);
+            shiftY = dy;
+        }
+
+        if (toShift.isEmpty()) return false;
+
+        // Remove all old keys first so shifted rooms cannot collide in spatialIndex
+        for (RoomNode room : toShift) {
+            spatialIndex.remove(room.getCoord(), room.getId());
+        }
+        for (RoomNode room : toShift) {
+            Coord3D next = room.getCoord().plus(shiftX, shiftY, 0);
+            room.setCoord(next);
+            spatialIndex.put(next, room.getId());
+        }
+        for (RoomNode room : toShift) {
+            fireRoomUpdated(room);
+        }
+        return true;
+    }
+
+    //-------------------------------------------------------------------
+    private List<RoomNode> collectHalfPlaneX(Coord3D target, int dx) {
+        List<RoomNode> result = new ArrayList<>();
+        for (RoomNode room : rooms.values()) {
+            Coord3D c = room.getCoord();
+            if (c != null && c.z() == target.z()) {
+                if ((dx > 0 && c.x() >= target.x()) || (dx < 0 && c.x() <= target.x())) {
+                    result.add(room);
+                }
+            }
+        }
+        return result;
+    }
+
+    //-------------------------------------------------------------------
+    private List<RoomNode> collectHalfPlaneY(Coord3D target, int dy) {
+        List<RoomNode> result = new ArrayList<>();
+        for (RoomNode room : rooms.values()) {
+            Coord3D c = room.getCoord();
+            if (c != null && c.z() == target.z()) {
+                if ((dy > 0 && c.y() >= target.y()) || (dy < 0 && c.y() <= target.y())) {
+                    result.add(room);
+                }
+            }
+        }
+        return result;
     }
 
     //-------------------------------------------------------------------

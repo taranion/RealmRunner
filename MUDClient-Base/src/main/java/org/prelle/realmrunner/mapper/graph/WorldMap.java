@@ -13,10 +13,16 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WorldMap {
 
     private final Map<String, MapGraph> zoneGraphs = new ConcurrentHashMap<>();
+    private final TerrainPalette terrainPalette = new TerrainPalette();
     private volatile String currentZoneId;
 
     //-------------------------------------------------------------------
     public WorldMap() {
+    }
+
+    //-------------------------------------------------------------------
+    public TerrainPalette getTerrainPalette() {
+        return terrainPalette;
     }
 
     //-------------------------------------------------------------------
@@ -66,6 +72,7 @@ public class WorldMap {
     //-------------------------------------------------------------------
     public void clear() {
         zoneGraphs.clear();
+        terrainPalette.clear();
         currentZoneId = null;
     }
 }

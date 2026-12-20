@@ -1,5 +1,7 @@
 package org.prelle.realmrunner.mapper.graph;
 
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +13,8 @@ import org.prelle.mud4j.gmcp.Room.RoomInfo;
  * Handles incremental relative mapping when server coordinates are static or area-level.
  */
 public class RoomInfoAdapter {
+
+    private static final Logger logger = System.getLogger(RoomInfoAdapter.class.getPackageName());
 
     //-------------------------------------------------------------------
     public static MapGraph merge(WorldMap worldMap, RoomInfo roomInfo) {
@@ -82,22 +86,35 @@ public class RoomInfoAdapter {
 			} else if (graph.getZoneId() != null) {
 			    room.setZone(graph.getZoneId());
 			}
-			if (roomInfo.getTerrain() != null) {
-			    room.setTerrain(roomInfo.getTerrain());
+			String terrain = roomInfo.getTerrain();
+			if (terrain == null || terrain.isBlank()) {
+			    terrain = roomInfo.getEnvironment();
+			}
+			String prevTerrain = room.getTerrain();
+			boolean insideChanged = false;
+			if (terrain != null && !terrain.isBlank()) {
+			    String trimmed = terrain.trim();
+			    insideChanged = ("Inside".equalsIgnoreCase(trimmed) != "Inside".equalsIgnoreCase(prevTerrain));
+			    room.setTerrain(trimmed);
 			}
 			room.setCurrent(true);
 			room.setVisited(true);
 
 			// 1. Determine room coordinate in the local zone grid
+			RoomNode prevBeforeMerge = graph.getCurrentRoom();
+			boolean topologyChanged = insideChanged;
 			Coord3D coord = room.getCoord();
+			Direction derivedDir = null;
 			if (coord == null) {
+			    topologyChanged = true;
 			    // Check if we can derive coordinate from previous room
-			    RoomNode prevRoom = graph.getCurrentRoom();
+			    RoomNode prevRoom = prevBeforeMerge;
 			    if (prevRoom != null && prevRoom.getCoord() != null && !prevRoom.getId().equals(roomId)) {
 			        // A. Did previous room have an exit leading to this room?
 			        for (ExitLink link : prevRoom.getAllExits()) {
 			            if (roomId.equals(link.getToRoomId()) && link.getDirection() != null && link.getDirection().getDelta() != null) {
-			                coord = prevRoom.getCoord().plus(link.getDirection().getDelta());
+			                derivedDir = link.getDirection();
+			                coord = prevRoom.getCoord().plus(derivedDir.getDelta());
 			                break;
 			            }
 			        }
@@ -107,7 +124,8 @@ public class RoomInfoAdapter {
 			                if (entry.getValue() != null && entry.getValue() != 0 && prevRoom.isKnownAs(String.valueOf(entry.getValue()))) {
 			                    Direction dir = Direction.parse(entry.getKey());
 			                    if (dir != null && dir.opposite() != null && dir.opposite().getDelta() != null) {
-			                        coord = prevRoom.getCoord().plus(dir.opposite().getDelta());
+			                        derivedDir = dir.opposite();
+			                        coord = prevRoom.getCoord().plus(derivedDir.getDelta());
 			                        break;
 			                    }
 			                }
@@ -118,7 +136,8 @@ public class RoomInfoAdapter {
 			                if (entry.getValue() != null && prevRoom.isKnownAs(entry.getValue())) {
 			                    Direction dir = Direction.parse(entry.getKey());
 			                    if (dir != null && dir.opposite() != null && dir.opposite().getDelta() != null) {
-			                        coord = prevRoom.getCoord().plus(dir.opposite().getDelta());
+			                        derivedDir = dir.opposite();
+			                        coord = prevRoom.getCoord().plus(derivedDir.getDelta());
 			                        break;
 			                    }
 			                }
@@ -126,7 +145,8 @@ public class RoomInfoAdapter {
 			        }
 			        // C. Derive from pending user movement direction
 			        if (coord == null && pendingDirection != null && pendingDirection != Direction.OTHER && pendingDirection.getDelta() != null) {
-			            coord = prevRoom.getCoord().plus(pendingDirection.getDelta());
+			            derivedDir = pendingDirection;
+			            coord = prevRoom.getCoord().plus(derivedDir.getDelta());
 			            if (prevRoom.getExit(pendingDirection) == null || prevRoom.getExit(pendingDirection).isStub()) {
 			                prevRoom.addExit(new ExitLink(prevRoom.getId(), roomId, pendingDirection));
 			            }
@@ -151,7 +171,8 @@ public class RoomInfoAdapter {
 			    }
 			}
 			// 1b. Server sends the position of the room itself - it wins over derived positions
-			if (roomInfo.getGridCoord() != null) {
+			boolean serverPlaced = roomInfo.getGridCoord() != null;
+			if (serverPlaced) {
 			    coord = toGridCoord(graph, roomInfo, room, roomId, pendingDirection);
 			    // An unvisited placeholder guessed at this position is now wrong
 			    RoomNode occupant = graph.getRoomAt(coord);
@@ -159,14 +180,25 @@ public class RoomInfoAdapter {
 			        graph.moveRoom(occupant, null);
 			    }
 			    graph.moveRoom(room, null); // drop old index entry, re-added on upsert
+			} else if (derivedDir != null) {
+			    // Relative placement collided with another room: slice the grid instead of overwriting
+			    RoomNode occupant = graph.getRoomAt(coord);
+			    if (occupant != null && !occupant.getId().equals(roomId)) {
+			        graph.makeSpaceAt(coord, derivedDir);
+			    }
 			}
 			room.setCoord(coord);
 
 			// 2. Process exits & create neighbor placeholders
 			if (roomInfo.getExits() != null) {
+			    boolean hasAuthoritativeExits = !roomInfo.getExits().isEmpty();
+			    java.util.Set<Direction> reportedDirs = java.util.EnumSet.noneOf(Direction.class);
 			    for (Map.Entry<String, Integer> exitEntry : roomInfo.getExits().entrySet()) {
 			        Direction dir = Direction.parse(exitEntry.getKey());
 			        if (dir == null) continue;
+			        if (dir != Direction.OTHER) {
+			            reportedDirs.add(dir);
+			        }
 
 			        Integer targetVnum = exitEntry.getValue();
 			        String rawId = (roomInfo.getIdexits() != null) ? roomInfo.getIdexits().get(exitEntry.getKey()) : null;
@@ -181,18 +213,33 @@ public class RoomInfoAdapter {
 			                }
 			                targetId = targetRoom.getId();
 			            }
+			            ExitLink existingLink = room.getExit(dir);
+			            if (existingLink == null || existingLink.isStub() || !targetId.equals(existingLink.getToRoomId())) {
+			                topologyChanged = true;
+			            }
+			            if (existingLink != null && existingLink.isInferred()
+			                    && existingLink.getToRoomId() != null
+			                    && !targetId.equals(existingLink.getToRoomId())) {
+			                markIncomingOneWay(graph, room, dir, existingLink.getToRoomId());
+			            }
 			            ExitLink link = new ExitLink(roomId, targetId, dir);
 			            room.addExit(link);
 
+			            Coord3D curCoord = (room.getCoord() != null) ? room.getCoord() : coord;
 			            if (targetRoom == null) {
+			                topologyChanged = true;
 			                targetRoom = new RoomNode(targetId);
 			                for (String key : targetKeys) {
 			                    targetRoom.addAlias(key);
 			                }
 			                targetRoom.setZone(room.getZone());
 			                if (dir.getDelta() != null) {
-			                    Coord3D targetCoord = coord.plus(dir.getDelta());
+			                    Coord3D targetCoord = curCoord.plus(dir.getDelta());
 			                    RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
+			                    if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced) {
+			                        graph.makeSpaceAt(targetCoord, dir);
+			                        existingAtTarget = graph.getRoomAt(targetCoord);
+			                    }
 			                    if (existingAtTarget == null || existingAtTarget.getId().equals(targetId)) {
 			                        targetRoom.setCoord(targetCoord);
 			                    }
@@ -200,23 +247,69 @@ public class RoomInfoAdapter {
 			                targetRoom.setVisited(false);
 			                graph.upsertRoom(targetRoom);
 			            } else if (targetRoom.getCoord() == null && dir.getDelta() != null) {
-			                Coord3D targetCoord = coord.plus(dir.getDelta());
+			                topologyChanged = true;
+			                Coord3D targetCoord = curCoord.plus(dir.getDelta());
 			                RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
+			                if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced) {
+			                    graph.makeSpaceAt(targetCoord, dir);
+			                    existingAtTarget = graph.getRoomAt(targetCoord);
+			                }
 			                if (existingAtTarget == null || existingAtTarget.getId().equals(targetId)) {
-			                    targetRoom.setCoord(targetCoord);
+			                    graph.moveRoom(targetRoom, targetCoord);
 			                }
 			            }
 
-			            // Reciprocal exit
+			            // Reciprocal / one-way reconciliation
 			            Direction opp = dir.opposite();
-			            if (opp != null && targetRoom.getExit(opp) == null) {
-			                targetRoom.addExit(new ExitLink(targetId, roomId, opp));
+			            boolean targetAuthoritative = Boolean.TRUE.equals(targetRoom.getAttribute("authoritativeExits"));
+			            if (opp != null && opp != Direction.OTHER) {
+			                ExitLink rev = targetRoom.getExit(opp);
+			                if (rev == null) {
+			                    if (targetAuthoritative) {
+			                        // Target room's real exits are known and lack this return path -> one-way!
+			                        link.setBidirectional(false);
+			                        link.setOneWay(true);
+			                    } else {
+			                        ExitLink inferred = new ExitLink(targetId, roomId, opp);
+			                        inferred.setInferred(true);
+			                        targetRoom.addExit(inferred);
+			                        topologyChanged = true;
+			                    }
+			                } else if (!rev.isStub() && !rev.isInferred() && room.isKnownAs(rev.getToRoomId())) {
+			                    link.setBidirectional(true);
+			                    link.setOneWay(false);
+			                    rev.setBidirectional(true);
+			                    rev.setOneWay(false);
+			                } else if (targetAuthoritative && !room.isKnownAs(rev.getToRoomId())) {
+			                    link.setBidirectional(false);
+			                    link.setOneWay(true);
+			                }
 			            }
 			        } else {
 			            // Stub exit - only add if no exit link already exists
 			            if (room.getExit(dir) == null) {
 			                room.addExit(ExitLink.stub(roomId, dir));
 			            }
+			        }
+			    }
+
+			    // Remove previously inferred reciprocal exits that this room's real exit list disproves
+			    if (hasAuthoritativeExits) {
+			        room.setAttribute("authoritativeExits", Boolean.TRUE);
+			        List<Direction> toRemove = new ArrayList<>();
+			        for (Map.Entry<Direction, ExitLink> entry : room.getStandardExits().entrySet()) {
+			            ExitLink existing = entry.getValue();
+			            if (existing.isInferred() && !reportedDirs.contains(entry.getKey())) {
+			                toRemove.add(entry.getKey());
+			                // Mark the incoming exit from that neighbor as one-way
+			                if (existing.getToRoomId() != null) {
+			                    markIncomingOneWay(graph, room, entry.getKey(), existing.getToRoomId());
+			                }
+			            }
+			        }
+			        for (Direction d : toRemove) {
+			            room.removeExit(d);
+			            topologyChanged = true;
 			        }
 			    }
 			}
@@ -234,6 +327,29 @@ public class RoomInfoAdapter {
 			// 3. Upsert room and set current
 			graph.upsertRoom(room);
 			graph.setCurrentRoom(roomId);
+
+			// Diagnose movement/exit mismatch (e.g. player moved WEST and skipped a room)
+			if (pendingDirection != null && prevBeforeMerge != null && !prevBeforeMerge.getId().equals(roomId)) {
+			    ExitLink expected = prevBeforeMerge.getExit(pendingDirection);
+			    if (expected != null && !expected.isStub() && expected.getToRoomId() != null) {
+			        RoomNode expectedRoom = graph.getRoom(expected.getToRoomId());
+			        if (!room.isKnownAs(expected.getToRoomId())
+			                && (expectedRoom == null || !expectedRoom.getId().equals(roomId))) {
+			            logger.log(Level.INFO,
+			                    "Move {0} from {1} ({2}) landed in {3} ({4}), but exit pointed to {5}",
+			                    pendingDirection, prevBeforeMerge.getId(), prevBeforeMerge.getName(),
+			                    roomId, room.getName(), expected.getToRoomId());
+			        }
+			    }
+			}
+
+			// 4. Rebalance relative layouts via Choco if overlaps exist, or when topology changed and edges are misaligned
+			Coord3D finalCoord = room.getCoord();
+			if (!serverPlaced && finalCoord != null
+			        && (ConstraintGraphLayout.hasOverlapOnLevel(graph, finalCoord.z())
+			            || (topologyChanged && ConstraintGraphLayout.needsRelayout(graph, finalCoord.z())))) {
+			    ConstraintGraphLayout.relayoutLevel(graph, finalCoord.z());
+			}
 		} catch (Exception e) {
 			// TODO Auto-generated catch block
 			e.printStackTrace();
@@ -317,5 +433,18 @@ public class RoomInfoAdapter {
             keys.add(plain);
         }
         return keys.stream().distinct().toList();
+    }
+
+    //-------------------------------------------------------------------
+    private static void markIncomingOneWay(MapGraph graph, RoomNode room, Direction returnDir, String fromRoomId) {
+        RoomNode fromRoom = graph.getRoom(fromRoomId);
+        Direction opp = returnDir.opposite();
+        if (fromRoom != null && opp != null) {
+            ExitLink incoming = fromRoom.getExit(opp);
+            if (incoming != null && room.isKnownAs(incoming.getToRoomId())) {
+                incoming.setBidirectional(false);
+                incoming.setOneWay(true);
+            }
+        }
     }
 }

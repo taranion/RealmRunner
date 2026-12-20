@@ -16,6 +16,8 @@ public class ExitLink {
     private boolean bidirectional = true;
     private boolean route;
     private boolean oneWay;
+    /** True if this exit was inferred as a reciprocal link rather than reported by the server */
+    private boolean inferred;
     private int weight = 1;
 
     //-------------------------------------------------------------------
@@ -116,6 +118,14 @@ public class ExitLink {
 
     public void setOneWay(boolean oneWay) {
         this.oneWay = oneWay;
+    }
+
+    public boolean isInferred() {
+        return inferred;
+    }
+
+    public void setInferred(boolean inferred) {
+        this.inferred = inferred;
     }
 
     public int getWeight() {

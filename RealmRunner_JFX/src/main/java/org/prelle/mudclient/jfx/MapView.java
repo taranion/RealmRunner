@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.prelle.realmrunner.mapper.graph.ConstraintGraphLayout;
 import org.prelle.realmrunner.mapper.graph.Coord3D;
 import org.prelle.realmrunner.mapper.graph.Direction;
 import org.prelle.realmrunner.mapper.graph.ExitLink;
@@ -15,6 +16,7 @@ import org.prelle.realmrunner.mapper.graph.MapGraph;
 import org.prelle.realmrunner.mapper.graph.MapGraphListener;
 import org.prelle.realmrunner.mapper.graph.RoomNode;
 import org.prelle.realmrunner.mapper.graph.RoomOccupant;
+import org.prelle.realmrunner.mapper.graph.TerrainPalette;
 
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
@@ -25,21 +27,25 @@ import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleDoubleProperty;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
+import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.MouseButton;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.text.Font;
@@ -62,6 +68,7 @@ public class MapView extends StackPane {
 
     // State & Properties
     private final ObjectProperty<MapGraph> mapGraph = new SimpleObjectProperty<>();
+    private TerrainPalette terrainPalette = new TerrainPalette();
     private final IntegerProperty currentZ = new SimpleIntegerProperty(0);
     private final BooleanProperty autoCenter = new SimpleBooleanProperty(true);
     private final DoubleProperty zoom = new SimpleDoubleProperty(1.0);
@@ -89,6 +96,12 @@ public class MapView extends StackPane {
     private final Button btnCenter;
     private final Button btnFloorUp;
     private final Button btnFloorDown;
+    private final Button btnRebuild;
+    private final Button btnPopOut;
+    private Stage popOutStage;
+    private MapView popOutView;
+    private ChangeListener<MapGraph> popOutGraphSync;
+    private final ChangeListener<Boolean> themeListener = (_, _, _) -> redraw();
 
     private final MapGraphListener graphListener = new MapGraphListener() {
         @Override
@@ -132,11 +145,16 @@ public class MapView extends StackPane {
 
     //-------------------------------------------------------------------
     public MapView() {
-        this(new MapGraph());
+        this(new MapGraph(), true);
     }
 
     //-------------------------------------------------------------------
     public MapView(MapGraph graph) {
+        this(graph, true);
+    }
+
+    //-------------------------------------------------------------------
+    private MapView(MapGraph graph, boolean allowPopOut) {
         getStyleClass().add("mud-map-view");
         var css = MapView.class.getResource("/org/prelle/mudclient/jfx/realmrunner.css");
         if (css != null && !getStylesheets().contains(css.toExternalForm())) {
@@ -144,12 +162,10 @@ public class MapView extends StackPane {
         }
 
         canvas = new Canvas(280, 280);
-        // Bind canvas size to parent region
-        canvas.widthProperty().bind(widthProperty());
-        canvas.heightProperty().bind(heightProperty());
+        // Unmanaged so the Canvas size never feeds back into StackPane min/pref size (border causes drift loop)
+        canvas.setManaged(false);
+        setMinSize(100, 100);
 
-        widthProperty().addListener((_, _, _) -> redraw());
-        heightProperty().addListener((_, _, _) -> redraw());
         zoom.addListener((_, _, _) -> redraw());
         currentZ.addListener((_, _, _) -> {
             redraw();
@@ -178,8 +194,12 @@ public class MapView extends StackPane {
         });
         btnFloorUp = createHudButton("▲", "Floor Up (Z+1)", _ -> currentZ.set(currentZ.get() + 1));
         btnFloorDown = createHudButton("▼", "Floor Down (Z-1)", _ -> currentZ.set(currentZ.get() - 1));
+        btnRebuild = createHudButton("↻", "Rebuild Floor Layout", _ -> rebuildLayout());
+        btnPopOut = createHudButton("⤢", "Open Map in Window", _ -> openPopOutWindow());
+        btnPopOut.setVisible(allowPopOut);
+        btnPopOut.setManaged(allowPopOut);
 
-        HBox topButtons = new HBox(3, btnFloorDown, btnFloorUp, btnCenter, btnZoomOut, btnZoomIn);
+        HBox topButtons = new HBox(3, btnPopOut, btnRebuild, btnFloorDown, btnFloorUp, btnCenter, btnZoomOut, btnZoomIn);
         topButtons.setAlignment(Pos.CENTER_RIGHT);
         topButtons.setPickOnBounds(false);
 
@@ -202,7 +222,123 @@ public class MapView extends StackPane {
         setMapGraph(graph);
 
         // Redraw on theme switch (PrimerDark / PrimerLight)
-        MUDClientMain.darkModeProperty().addListener((_, _, _) -> redraw());
+        MUDClientMain.darkModeProperty().addListener(themeListener);
+    }
+
+    //-------------------------------------------------------------------
+    private void openPopOutWindow() {
+        if (popOutStage != null && popOutStage.isShowing()) {
+            popOutStage.toFront();
+            popOutStage.requestFocus();
+            return;
+        }
+
+        MapView detached = new MapView(mapGraph.get(), false);
+        detached.setTerrainPalette(this.terrainPalette);
+        detached.currentZ.set(this.currentZ.get());
+        detached.zoom.set(this.zoom.get());
+        detached.autoCenter.set(this.autoCenter.get());
+
+        BorderPane root = new BorderPane(detached);
+        Scene scene = new Scene(root, 900, 700);
+        var css = MapView.class.getResource("/org/prelle/mudclient/jfx/realmrunner.css");
+        if (css != null) {
+            scene.getStylesheets().add(css.toExternalForm());
+        }
+
+        Stage stage = new Stage();
+        stage.setTitle(buildWindowTitle(mapGraph.get()));
+        stage.setScene(scene);
+
+        ChangeListener<MapGraph> sync = (_, _, nextGraph) -> {
+            detached.setMapGraph(nextGraph);
+            stage.setTitle(buildWindowTitle(nextGraph));
+        };
+        mapGraph.addListener(sync);
+
+        stage.setOnHidden(_ -> {
+            mapGraph.removeListener(sync);
+            detached.dispose();
+            popOutStage = null;
+            popOutView = null;
+            popOutGraphSync = null;
+        });
+
+        popOutStage = stage;
+        popOutView = detached;
+        popOutGraphSync = sync;
+        stage.show();
+        Platform.runLater(() -> {
+            if (detached.autoCenter.get()) {
+                detached.centerOnPlayer();
+            }
+            detached.redraw();
+        });
+    }
+
+    //-------------------------------------------------------------------
+    private static String buildWindowTitle(MapGraph graph) {
+        String zone = (graph != null) ? graph.getZoneId() : null;
+        return (zone != null && !zone.isBlank())
+                ? "RealmRunner – Map (Zone " + zone + ")"
+                : "RealmRunner – Map";
+    }
+
+    //-------------------------------------------------------------------
+    private void dispose() {
+        MapGraph old = mapGraph.get();
+        if (old != null) {
+            old.removeListener(graphListener);
+        }
+        MUDClientMain.darkModeProperty().removeListener(themeListener);
+        if (popOutGraphSync != null) {
+            mapGraph.removeListener(popOutGraphSync);
+            popOutGraphSync = null;
+        }
+    }
+
+    //-------------------------------------------------------------------
+    @Override
+    protected void layoutChildren() {
+        super.layoutChildren();
+        Insets ins = getInsets();
+        double w = Math.max(0.0, getWidth() - ins.getLeft() - ins.getRight());
+        double h = Math.max(0.0, getHeight() - ins.getTop() - ins.getBottom());
+        canvas.setLayoutX(ins.getLeft());
+        canvas.setLayoutY(ins.getTop());
+        if (canvas.getWidth() != w || canvas.getHeight() != h) {
+            canvas.setWidth(w);
+            canvas.setHeight(h);
+            redraw();
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private void rebuildLayout() {
+        MapGraph graph = mapGraph.get();
+        if (graph == null || graph.isEmpty()) return;
+        int z = currentZ.get();
+        btnRebuild.setDisable(true);
+        Thread worker = new Thread(() -> {
+            try {
+                boolean updated = ConstraintGraphLayout.relayoutLevel(graph, z);
+                logger.log(Level.INFO, "Manual floor rebuild for zone {0} level {1}: {2}",
+                        graph.getZoneId(), z, updated ? "updated" : "skipped/unchanged");
+            } catch (Exception ex) {
+                logger.log(Level.WARNING, "Manual floor rebuild failed for zone " + graph.getZoneId() + " level " + z, ex);
+            } finally {
+                Platform.runLater(() -> {
+                    btnRebuild.setDisable(false);
+                    if (autoCenter.get()) {
+                        centerOnPlayer();
+                    }
+                    redraw();
+                    updateHud();
+                });
+            }
+        }, "MapRelayout");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     //-------------------------------------------------------------------
@@ -262,10 +398,14 @@ public class MapView extends StackPane {
                     String who = (occupants == null || occupants.isEmpty()) ? ""
                             : "\n" + occupants.stream().map(RoomOccupant::name).collect(java.util.stream.Collectors.joining(", "));
                     String kind = hoveredRoom.getAttribute(RoomOccupant.ATTRIBUTE_KIND);
+                    String terrainLabel = terrainPalette.getLabel(hoveredRoom.getTerrain());
+                    String terrainText = (terrainLabel != null)
+                            ? terrainLabel
+                            : (hoveredRoom.getTerrain() != null ? hoveredRoom.getTerrain() : "");
                     lblHover.setText(String.format("[%s] %s (%s)%s%s%s",
                             hoveredRoom.getId(),
                             hoveredRoom.getName() != null ? hoveredRoom.getName() : "Unknown",
-                            hoveredRoom.getTerrain() != null ? hoveredRoom.getTerrain() : "",
+                            terrainText,
                             kind != null ? " \u2013 " + kind : "",
                             zoneNote, who));
                     lblHover.setVisible(true);
@@ -293,6 +433,20 @@ public class MapView extends StackPane {
                 }
             }
         });
+    }
+
+    //-------------------------------------------------------------------
+    public void setTerrainPalette(TerrainPalette palette) {
+        this.terrainPalette = (palette != null) ? palette : new TerrainPalette();
+        if (popOutView != null) {
+            popOutView.setTerrainPalette(this.terrainPalette);
+            popOutView.redraw();
+        }
+    }
+
+    //-------------------------------------------------------------------
+    public TerrainPalette getTerrainPalette() {
+        return terrainPalette;
     }
 
     //-------------------------------------------------------------------
@@ -344,8 +498,7 @@ public class MapView extends StackPane {
         if (graph == null || graph.isEmpty()) {
             return BASE_GRID_STEP;
         }
-        double totalDistance = 0.0;
-        int edgeCount = 0;
+        java.util.List<Double> distances = new java.util.ArrayList<>();
         for (RoomNode room : graph.getRooms()) {
             if (room.getCoord() == null) continue;
             for (ExitLink exit : room.getAllExits()) {
@@ -356,18 +509,20 @@ public class MapView extends StackPane {
                     double dy = target.getCoord().y() - room.getCoord().y();
                     double dist = Math.sqrt(dx * dx + dy * dy);
                     if (dist > 0.01) {
-                        totalDistance += dist;
-                        edgeCount++;
+                        distances.add(dist);
                     }
                 }
             }
         }
-        if (edgeCount == 0) {
+        if (distances.isEmpty()) {
             return BASE_GRID_STEP;
         }
-        double avgDistance = totalDistance / edgeCount;
-        if (avgDistance > 1.5) {
-            return Math.max(8.0, BASE_GRID_STEP / avgDistance);
+        // Use lower-quartile (p25) distance so stretched corridors or non-Euclidean jumps
+        // do not shrink the entire map scale and make adjacent rooms overlap.
+        java.util.Collections.sort(distances);
+        double p25Distance = distances.get(distances.size() / 4);
+        if (p25Distance > 1.5) {
+            return Math.max(8.0, BASE_GRID_STEP / p25Distance);
         }
         return BASE_GRID_STEP;
     }
@@ -488,30 +643,48 @@ public class MapView extends StackPane {
 
                 // Same floor connection
                 if (target.getCoord().z() == currentZ.get()) {
-                    String linkKey = room.getId().compareTo(target.getId()) < 0
-                            ? room.getId() + "-" + target.getId()
-                            : target.getId() + "-" + room.getId();
-
-                    if (!drawnLinks.contains(linkKey)) {
-                        drawnLinks.add(linkKey);
-                        double rx2 = cx + (target.getCoord().x() * step - cameraX) * z;
-                        double ry2 = cy + (target.getCoord().y() * step - cameraY) * z;
-                        boolean crossZone = (room.getZone() != null && target.getZone() != null && !room.getZone().equals(target.getZone()));
-
-                        Direction dir1 = link.getDirection();
-                        Direction dir2 = null;
-                        for (ExitLink backLink : target.getAllExits()) {
-                            if (room.getId().equals(backLink.getToRoomId())) {
-                                dir2 = backLink.getDirection();
-                                break;
-                            }
-                        }
-                        if (dir2 == null && dir1 != null) {
-                            dir2 = dir1.opposite();
-                        }
-
-                        drawLink(gc, rx1, ry1, dir1, rx2, ry2, dir2, halfSize, link, z, crossZone);
+                    if (link.isInferred()) {
+                        // Rendered from the authoritative source room instead
+                        continue;
                     }
+                    Direction dir1 = link.getDirection();
+                    if (dir1 == Direction.UP || dir1 == Direction.DOWN) {
+                        // Already represented by the room's vertical triangles (▲/▼)
+                        continue;
+                    }
+                    String forwardKey = room.getId() + ":" + dir1 + "->" + target.getId();
+                    if (drawnLinks.contains(forwardKey)) {
+                        continue;
+                    }
+                    drawnLinks.add(forwardKey);
+
+                    // Find matching opposite return link (if any)
+                    Direction expectedBack = (dir1 != null) ? dir1.opposite() : null;
+                    ExitLink backLink = null;
+                    Direction dir2 = null;
+                    for (ExitLink candidate : target.getAllExits()) {
+                        if (candidate.isStub() || !room.isKnownAs(candidate.getToRoomId())) continue;
+                        if (expectedBack != null && candidate.getDirection() == expectedBack) {
+                            backLink = candidate;
+                            dir2 = candidate.getDirection();
+                            break;
+                        }
+                    }
+                    if (backLink != null && !backLink.isInferred()) {
+                        drawnLinks.add(target.getId() + ":" + dir2 + "->" + room.getId());
+                    } else if (dir2 == null) {
+                        dir2 = expectedBack;
+                    }
+
+                    boolean confirmedBack = (backLink != null && !backLink.isInferred());
+                    boolean isOneWay = link.isOneWay()
+                            || (room.isVisited() && target.isVisited() && !confirmedBack);
+
+                    double rx2 = cx + (target.getCoord().x() * step - cameraX) * z;
+                    double ry2 = cy + (target.getCoord().y() * step - cameraY) * z;
+                    boolean crossZone = (room.getZone() != null && target.getZone() != null && !room.getZone().equals(target.getZone()));
+
+                    drawLink(gc, rx1, ry1, dir1, rx2, ry2, dir2, halfSize, link, z, crossZone, isOneWay);
                 }
             }
         }
@@ -630,7 +803,7 @@ public class MapView extends StackPane {
     //-------------------------------------------------------------------
     private void drawLink(GraphicsContext gc, double rx1, double ry1, Direction dir1,
                           double rx2, double ry2, Direction dir2, double halfSize,
-                          ExitLink link, double z, boolean crossZone) {
+                          ExitLink link, double z, boolean crossZone, boolean oneWay) {
         gc.save();
         gc.setLineCap(StrokeLineCap.ROUND);
         gc.setLineJoin(javafx.scene.shape.StrokeLineJoin.ROUND);
@@ -640,31 +813,98 @@ public class MapView extends StackPane {
         }
 
         boolean dark = MUDClientMain.isDarkMode();
+        Color linkColor;
         if (link.isRoute()) {
-            gc.setStroke(dark ? Color.web("#58a6ff") : Color.web("#0969da"));
+            linkColor = dark ? Color.web("#58a6ff") : Color.web("#0969da");
+            gc.setStroke(linkColor);
             gc.setLineWidth(3.5 * z);
+        } else if (oneWay) {
+            linkColor = dark ? Color.web("#d29922") : Color.web("#9a6700");
+            gc.setStroke(linkColor);
+            gc.setLineWidth(2.0 * z);
+            gc.setLineDashes(5.0 * z, 3.0 * z);
         } else {
-            gc.setStroke(dark ? Color.web("#6e7681") : Color.web("#8c959f"));
+            linkColor = dark ? Color.web("#6e7681") : Color.web("#8c959f");
+            gc.setStroke(linkColor);
             gc.setLineWidth(2.0 * z);
         }
 
         Point2D p1 = getPort(rx1, ry1, dir1, halfSize);
         Point2D p2 = getPort(rx2, ry2, dir2, halfSize);
 
+        boolean reversedVertical = (dir1 == Direction.SOUTH && ry2 <= ry1 + 1.0)
+                || (dir1 == Direction.NORTH && ry2 >= ry1 - 1.0);
+        boolean reversedHorizontal = (dir1 == Direction.EAST && rx2 <= rx1 + 1.0)
+                || (dir1 == Direction.WEST && rx2 >= rx1 - 1.0);
+
         Point2D corner = null;
-        if (dir1 != null && dir2 != null) {
-            if (isHorizontal(dir1) && isVertical(dir2)) {
-                corner = new Point2D(p2.getX(), p1.getY());
-            } else if (isVertical(dir1) && isHorizontal(dir2)) {
-                corner = new Point2D(p1.getX(), p2.getY());
-            }
+        if (dir1 != null && dir2 != null && isHorizontal(dir1) && isVertical(dir2)) {
+            corner = new Point2D(p2.getX(), p1.getY());
+        } else if (dir1 != null && dir2 != null && isVertical(dir1) && isHorizontal(dir2)) {
+            corner = new Point2D(p1.getX(), p2.getY());
         }
 
-        if (corner != null) {
+        Point2D arrowFrom = p1;
+        Point2D arrowTo = p2;
+        if (oneWay && (reversedVertical || reversedHorizontal)) {
+            // Reversed one-way link (e.g. C --SOUTH--> A on the same row):
+            // arc outside the row/column via a cubic Bezier curve so it never hides behind rooms.
+            double span = reversedVertical ? Math.abs(rx2 - rx1) : Math.abs(ry2 - ry1);
+            double arc = Math.max(18.0 * z, Math.min(34.0 * z, span * 0.25));
+            double c1x, c1y, c2x, c2y;
+            if (reversedVertical) {
+                double sign = (dir1 == Direction.SOUTH) ? 1.0 : -1.0;
+                // Land slightly offset toward the source room to stay clear of straight N/S exits
+                double targetX = rx2 + Math.signum(rx1 - rx2) * halfSize * 0.45;
+                double baseY = (sign > 0 ? Math.max(ry1, ry2) : Math.min(ry1, ry2)) + sign * halfSize;
+                arrowTo = new Point2D(targetX, ry2 + sign * halfSize);
+                c1x = p1.getX();
+                c1y = baseY + sign * arc;
+                c2x = arrowTo.getX();
+                c2y = baseY + sign * arc;
+            } else {
+                double sign = (dir1 == Direction.EAST) ? 1.0 : -1.0;
+                double targetY = ry2 + Math.signum(ry1 - ry2) * halfSize * 0.45;
+                double baseX = (sign > 0 ? Math.max(rx1, rx2) : Math.min(rx1, rx2)) + sign * halfSize;
+                arrowTo = new Point2D(rx2 + sign * halfSize, targetY);
+                c1x = baseX + sign * arc;
+                c1y = p1.getY();
+                c2x = baseX + sign * arc;
+                c2y = arrowTo.getY();
+            }
+            gc.beginPath();
+            gc.moveTo(p1.getX(), p1.getY());
+            gc.bezierCurveTo(c1x, c1y, c2x, c2y, arrowTo.getX(), arrowTo.getY());
+            gc.stroke();
+            arrowFrom = new Point2D(c2x, c2y);
+        } else if (corner != null) {
             gc.strokeLine(p1.getX(), p1.getY(), corner.getX(), corner.getY());
             gc.strokeLine(corner.getX(), corner.getY(), p2.getX(), p2.getY());
+            arrowFrom = corner;
+        } else if (dir1 != null && dir2 != null && isHorizontal(dir1) && isHorizontal(dir2)
+                && Math.abs(p1.getY() - p2.getY()) > 1.0) {
+            // Misaligned E/W link: draw orthogonal Z-bend instead of a misleading diagonal
+            double midX = (p1.getX() + p2.getX()) / 2.0;
+            gc.strokeLine(p1.getX(), p1.getY(), midX, p1.getY());
+            gc.strokeLine(midX, p1.getY(), midX, p2.getY());
+            gc.strokeLine(midX, p2.getY(), p2.getX(), p2.getY());
+            arrowFrom = new Point2D(midX, p2.getY());
+        } else if (dir1 != null && dir2 != null && isVertical(dir1) && isVertical(dir2)
+                && Math.abs(p1.getX() - p2.getX()) > 1.0) {
+            // Misaligned N/S link: draw orthogonal Z-bend instead of a misleading diagonal
+            double midY = (p1.getY() + p2.getY()) / 2.0;
+            gc.strokeLine(p1.getX(), p1.getY(), p1.getX(), midY);
+            gc.strokeLine(p1.getX(), midY, p2.getX(), midY);
+            gc.strokeLine(p2.getX(), midY, p2.getX(), p2.getY());
+            arrowFrom = new Point2D(p2.getX(), midY);
         } else {
             gc.strokeLine(p1.getX(), p1.getY(), p2.getX(), p2.getY());
+        }
+
+        if (oneWay) {
+            gc.setLineDashes(null);
+            gc.setFill(linkColor);
+            drawArrowHead(gc, arrowFrom, arrowTo, z);
         }
 
         // Door markers
@@ -692,6 +932,29 @@ public class MapView extends StackPane {
         }
 
         gc.restore();
+    }
+
+    //-------------------------------------------------------------------
+    private void drawArrowHead(GraphicsContext gc, Point2D from, Point2D to, double z) {
+        double dx = to.getX() - from.getX();
+        double dy = to.getY() - from.getY();
+        double len = Math.hypot(dx, dy);
+        if (len < 1.0) return;
+        double ux = dx / len;
+        double uy = dy / len;
+        double headLen = Math.min(len * 0.6, Math.max(5.0, 8.0 * z));
+        double halfWidth = Math.max(3.0, 4.5 * z);
+        double tipX = to.getX() - ux * 1.0 * z;
+        double tipY = to.getY() - uy * 1.0 * z;
+        double baseX = tipX - ux * headLen;
+        double baseY = tipY - uy * headLen;
+        double px = -uy * halfWidth;
+        double py = ux * halfWidth;
+        gc.fillPolygon(
+                new double[] { tipX, baseX + px, baseX - px },
+                new double[] { tipY, baseY + py, baseY - py },
+                3
+        );
     }
 
     //-------------------------------------------------------------------
@@ -800,19 +1063,21 @@ public class MapView extends StackPane {
         // their ID is only an internal key (may be a vnum or a string like
         // "frame:counting_room") and is shown in the hover info instead.
         if (z >= 0.75) {
-            gc.setFill(dark ? Color.web("#dcdfe4") : Color.web("#1f2328"));
-            gc.setFont(Font.font("SansSerif", Math.max(8.0, 9.0 * z)));
-            gc.setTextAlign(TextAlignment.CENTER);
-            String label = (room.getName() != null && !room.getName().isBlank())
-                    ? room.getName()
-                    : "?";
-            if (isExternalZone && room.getZone() != null) {
-                label = "[" + room.getZone() + "] " + label;
+            String rawName = room.getName();
+            if (rawName != null && !rawName.isBlank()) {
+                gc.setFill(dark ? Color.web("#dcdfe4") : Color.web("#1f2328"));
+                gc.setFont(Font.font("SansSerif", Math.max(8.0, 9.0 * z)));
+                gc.setTextAlign(TextAlignment.CENTER);
+                String label = rawName;
+                if (isExternalZone && room.getZone() != null) {
+                    label = "[" + room.getZone() + "] " + label;
+                }
+                if (label.length() > 15) {
+                    label = label.substring(0, 13) + "…";
+                }
+                double maxLabelWidth = Math.max(18.0, getEffectiveGridStep() * z - 4.0 * z);
+                gc.fillText(label, rx, y + size + 10 * z, maxLabelWidth);
             }
-            if (label.length() > 15) {
-                label = label.substring(0, 13) + "..";
-            }
-            gc.fillText(label, rx, y + size + 10 * z);
         }
 
         gc.restore();
@@ -821,21 +1086,13 @@ public class MapView extends StackPane {
     //-------------------------------------------------------------------
     private Color getTerrainColor(String terrain) {
         boolean dark = MUDClientMain.isDarkMode();
-        if (terrain == null) return dark ? Color.web("#4b5263") : Color.web("#afb8c1");
-        String clean = terrain.trim().toLowerCase();
-        return switch (clean) {
-            case "smooth" -> dark ? Color.web("#c678dd") : Color.web("#8250df"); // Purple / magenta from MUD
-            case "inside" -> dark ? Color.web("#abb2bf") : Color.web("#d0d7de"); // Light stone / white from MUD
-            case "city" -> dark ? Color.web("#5c6370") : Color.web("#8c959f");
-            case "forest", "woods" -> dark ? Color.web("#2c6e49") : Color.web("#2da44e");
-            case "field", "grass", "plains" -> dark ? Color.web("#4c956c") : Color.web("#4ac26b");
-            case "water", "river", "lake", "ocean", "shallow water" -> dark ? Color.web("#2b6cb0") : Color.web("#0969da");
-            case "road", "street", "path" -> dark ? Color.web("#78593a") : Color.web("#9a6700");
-            case "mountain", "hills" -> dark ? Color.web("#654321") : Color.web("#7d4e00");
-            case "desert", "wasteland" -> dark ? Color.web("#b7791f") : Color.web("#bf8700");
-            case "swamp" -> dark ? Color.web("#314429") : Color.web("#2e6f40");
-            case "air" -> dark ? Color.web("#4a5568") : Color.web("#8c959f");
-            default -> dark ? Color.web("#abb2bf") : Color.web("#d0d7de");
-        };
+        if (terrain == null || terrain.isBlank()) {
+            return dark ? Color.web("#4b5263") : Color.web("#afb8c1");
+        }
+        String hex = terrainPalette.resolveColor(terrain, dark);
+        if (hex != null) {
+            return Color.web(hex);
+        }
+        return dark ? Color.web("#abb2bf") : Color.web("#d0d7de");
     }
 }

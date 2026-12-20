@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.prelle.mud4j.gmcp.GMCPHandler;
@@ -27,6 +28,7 @@ import org.prelle.realmrunner.debug.PipeEventRecorder;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
 import org.prelle.realmrunner.gmcp.GMCPClient;
+import org.prelle.realmrunner.link.LinkCapability;
 import org.prelle.realmrunner.media.MSPProcessor;
 import org.prelle.realmrunner.media.MediaPlayerProcessor;
 import org.prelle.realmrunner.mapper.MUDMapperProcessor;
@@ -38,7 +40,6 @@ import org.prelle.telnet.option.CommunicationRole;
 import org.prelle.telnet.option.EchoMode;
 import org.prelle.telnet.option.SupressGoAhead;
 import org.prelle.telnet.option.TelnetCharset;
-import org.prelle.telnet.option.TelnetEnvironmentOption;
 import org.prelle.telnet.option.TelnetWindowSize;
 import org.prelle.terminal.MessageLog;
 import org.prelle.terminal.TerminalEmulator;
@@ -67,6 +68,8 @@ public class MUDSession implements MUDEventProcessor {
 	
 	private EchoMode echo;
 	private MXPOption mxp;
+	/** Reports environment variables like the hyperlink capabilities */
+	private MUDEnvironmentOption environ;
 	private GMCPHandler gmcp;
 	private GMCPClient gmcpClient;
 	private MUDMapperProcessor mapper;
@@ -130,10 +133,11 @@ public class MUDSession implements MUDEventProcessor {
     private void configureClassicTelnet(MUDConnection connection) {
 		// GMCP
 		setupGMCP();
+		environ = new MUDEnvironmentOption(LinkCapability.toVariables(ui.getLinkCapabilities()), Map.of());
 		
     	MUDClientTelnet telnet = new MUDClientTelnet(
 				new SupressGoAhead(),
-				new TelnetEnvironmentOption(),
+				environ,
 				new MUDTerminalTypeStandard("Realm Runner", "XTERM-TRUECOLOR", "MTTS 783"),
 				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
 				new TelnetWindowSize(),
@@ -147,6 +151,7 @@ public class MUDSession implements MUDEventProcessor {
 		}
 		gmcpClient = new GMCPClient();
 		mapper = new MUDMapperProcessor();
+		initMapperPersistence();
 		ANSILayer ansi = new ANSILayer();
 		media = new MediaPlayerProcessor(this);
 		
@@ -165,6 +170,17 @@ public class MUDSession implements MUDEventProcessor {
 			.then(recorder)
 			.then(media);
     }
+
+	//-------------------------------------------------------------------
+	/**
+	 * Change which OSC 8 hyperlink extensions the client supports, e.g. when
+	 * the player turns links off. The server is informed at once.
+	 */
+	public void setLinkCapabilities(Set<LinkCapability> supported) {
+		if (environ != null) {
+			environ.updateUserVariables(LinkCapability.toVariables(supported));
+		}
+	}
 
 	//-------------------------------------------------------------------
 	public GMCPClient getGMCP() {
@@ -190,6 +206,7 @@ public class MUDSession implements MUDEventProcessor {
     private void configureMUDDown(MUDConnection connection) {
     	ClientMUDDownParser mudDownReceiver = new ClientMUDDownParser();
     	mapper = new MUDMapperProcessor();
+		initMapperPersistence();
 		media = new MediaPlayerProcessor(this);
     	pipeline
     		.then(connection)
@@ -198,6 +215,16 @@ public class MUDSession implements MUDEventProcessor {
     		.then(recorder)
     		.then(media);
     }
+
+	//-------------------------------------------------------------------
+	private void initMapperPersistence() {
+		try {
+			java.nio.file.Path mapsDir = DataFileManager.getCurrentDataDir(this).resolve("maps");
+			mapper.configurePersistence(mapsDir);
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "Map persistence disabled for {0}: {1}", world, e.getMessage());
+		}
+	}
 
 //	//-------------------------------------------------------------------
 //	public MUDSession(TerminalEmulator terminal, MUDEventPipeline in, Config config) throws IOException {
@@ -491,6 +518,7 @@ public class MUDSession implements MUDEventProcessor {
 			if (translator != null) translator.onConnectionLost();
 			if (tts != null) tts.onConnectionLost();
 			if (media != null) media.close();
+			if (mapper != null) mapper.shutdown();
 		} catch (Exception e) {
 			logger.log(Level.WARNING, "Error closing session: {0}", e.getMessage());
 		}

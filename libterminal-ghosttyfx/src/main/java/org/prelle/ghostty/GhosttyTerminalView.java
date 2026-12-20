@@ -13,6 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
+
 import org.prelle.ansi.AParsedElement;
 import org.prelle.ansi.C0Code;
 import org.prelle.ansi.C0Fragment;
@@ -38,6 +41,7 @@ import org.prelle.terminal.TerminalEmulator;
 import org.prelle.terminal.TerminalMode;
 
 import io.github.vlaaad.ghosttyfx.Terminal;
+import io.github.vlaaad.ghosttyfx.TerminalLink;
 import io.github.vlaaad.ghosttyfx.TerminalView;
 
 /**
@@ -63,6 +67,11 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
     
     private Thread readFromTerminalThread;
 
+    /** Receives clicks on OSC 8 hyperlinks - if NULL, GhosttyFX opens them */
+    private TerminalLinkHandler linkHandler;
+    /** Last known mouse position, since GhosttyFX only reports the URI of clicked links */
+    private double mouseScreenX, mouseScreenY;
+
 	//-------------------------------------------------------------------
 	public GhosttyTerminalView() {
 		toTerminal = new DataToTerminalInputStream();
@@ -80,6 +89,7 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 		widget.setMaxWidth(Double.MAX_VALUE);
 
 		initInteractivity();
+		initLinkHandling();
 		logger.log(Level.DEBUG, "TerminalView<init> done");
 	}
 
@@ -152,6 +162,67 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 		}
 	}
 	
+	//-------------------------------------------------------------------
+	/**
+	 * Route OSC 8 hyperlinks to the {@link TerminalLinkHandler}
+	 */
+	private void initLinkHandling() {
+		widget.addEventFilter(MouseEvent.ANY, ev -> {
+			mouseScreenX = ev.getScreenX();
+			mouseScreenY = ev.getScreenY();
+		});
+		Consumer<String> defaultAction = widget.getOsc8LinkAction();
+		widget.setOsc8LinkAction(uri -> {
+			if (linkHandler != null) {
+				linkHandler.linkActivated(uri, mouseScreenX, mouseScreenY);
+			} else {
+				defaultAction.accept(uri);
+			}
+		});
+		widget.hoveredLinkProperty().addListener( (_, _, link) -> {
+			if (linkHandler != null) {
+				linkHandler.linkHovered(osc8Target(link), mouseScreenX, mouseScreenY);
+			}
+		});
+		// Right click on a hyperlink opens its menu - and is not passed to the terminal
+		widget.addEventFilter(MouseEvent.MOUSE_PRESSED, ev -> {
+			if (ev.getButton() != MouseButton.SECONDARY || linkHandler == null)
+				return;
+			String uri = osc8Target(widget.getHoveredLink());
+			if (uri != null) {
+				ev.consume();
+				linkHandler.linkMenuRequested(uri, ev.getScreenX(), ev.getScreenY());
+			}
+		});
+		widget.addEventFilter(MouseEvent.MOUSE_RELEASED, ev -> {
+			if (ev.getButton() == MouseButton.SECONDARY && linkHandler != null && osc8Target(widget.getHoveredLink()) != null) {
+				ev.consume();
+			}
+		});
+	}
+
+	//-------------------------------------------------------------------
+	private static String osc8Target(TerminalLink link) {
+		return (link instanceof TerminalLink.Osc8(String target)) ? target : null;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @param handler Receives clicks on OSC 8 hyperlinks. With NULL, GhosttyFX
+	 *                opens them itself.
+	 */
+	public void setLinkHandler(TerminalLinkHandler handler) {
+		this.linkHandler = handler;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @return The JavaFX node to show popups for
+	 */
+	public javafx.scene.Node getLinkOwner() {
+		return widget;
+	}
+
 	//-------------------------------------------------------------------
 	private void initInteractivity() {
 //		inputBuffer.setEchoListener( bytes -> {

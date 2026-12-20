@@ -23,6 +23,7 @@ import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
 import org.prelle.mud4j.gmcp.Char.MaxStats;
 import org.prelle.mud4j.gmcp.Char.Vitals;
+import org.prelle.realmrunner.link.LinkCapability;
 import org.prelle.realmrunner.gmcp.FoeInfo;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsAdd;
 import org.prelle.mud4j.gmcp.CharItems.CharItemsList;
@@ -341,6 +342,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private void initInteractivity() {
 		scroll.vvalueProperty().bind(historyPane.heightProperty());
+		// Clickable OSC 8 hyperlinks (also created from MXP links)
+		console.setLinkHandler(new MUDLinkController(console.getLinkOwner(), this::sendInput, this::setInputLine));
 		tfInput.setOnAction(_ -> {
         	logger.log(Level.INFO, "Typed {0}", tfInput.getText());
         	sendInput(tfInput.getText());
@@ -351,6 +354,26 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	//-------------------------------------------------------------------
 	private void sendInput(String text) {
 		console.sendUserInput(text);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Replace the input line, e.g. from a <code>prompt:</code> link
+	 */
+	private void setInputLine(String text) {
+		tfInput.setText(text);
+		tfInput.requestFocus();
+		tfInput.positionCaret(text.length());
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * GhosttyFX hands OSC 8 links to the {@link MUDLinkController}.
+	 * @see org.prelle.realmrunner.network.MUDSessionUserInterface#getLinkCapabilities()
+	 */
+	@Override
+	public Set<LinkCapability> getLinkCapabilities() {
+		return LinkCapability.IMPLEMENTED;
 	}
 
 	//-------------------------------------------------------------------
@@ -554,7 +577,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			processGMCP(gmcp.getCommand());
 			return List.of();
 		} else if (event instanceof MXPDefinitionsEvent mxpDefs) {
-			showMXPDefinitions(Optional.ofNullable(mxpDefs.dtd()));
+			showMXPDefinitions(Optional.of(mxpDefs.allAsText()));
 			return List.of();
 		} else if (event instanceof MXPLinkEvent link) {
 			// TODO: make the linked text clickable in the terminal
@@ -692,6 +715,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 				activeGraph != null ? activeGraph.size() : 0,
 				mapEvent.getCurrentRoom() != null ? mapEvent.getCurrentRoom().getId() : "null",
 				mapView.getMapGraph() != null ? mapView.getMapGraph().getZoneId() : "null");
+		if (mapEvent.getWorldMap() != null) {
+			var palette = mapEvent.getWorldMap().getTerrainPalette();
+			Platform.runLater(() -> mapView.setTerrainPalette(palette));
+		}
 		if (activeGraph != null) {
 			Platform.runLater(() -> {
 				if (mapView.getMapGraph() != activeGraph) {

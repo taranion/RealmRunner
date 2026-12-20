@@ -21,6 +21,7 @@ import org.prelle.ansi.ControlSequenceFragment;
 import org.prelle.ansi.PrintableFragment;
 import org.prelle.ansi.commands.SelectGraphicRendition;
 import org.prelle.ansi.commands.SelectGraphicRendition.Meaning;
+import org.prelle.ansi.commands.xterm.XtermTextParameter;
 import org.prelle.mudevents.BinaryDataEvent;
 import org.prelle.mudevents.MUDEventPipeline;
 import org.prelle.mudevents.MUDEventProcessor;
@@ -44,6 +45,7 @@ import org.prelle.mxp.MXPContext;
 import org.prelle.mxp.MXPContext.MXPMode;
 import org.prelle.mxp.MXPElementDefinition;
 import org.prelle.mxp.telnet.MXPOption;
+import org.prelle.realmrunner.link.MUDLink;
 import org.prelle.realmrunner.media.MediaType;
 import org.prelle.realmrunner.media.PlayMediaEvent;
 import org.prelle.realmrunner.media.StopMediaEvent;
@@ -65,7 +67,8 @@ import org.prelle.telnet.protocol.OptionStateEvent;
  * <li>SOUND and MUSIC become {@link PlayMediaEvent} / {@link StopMediaEvent}</li>
  * <li>GAUGE and STAT become {@link ResourceDefinitionEvent} / {@link ResourceUpdateEvent},
  *     fed by entities and VAR tags</li>
- * <li>SEND and A become {@link MXPLinkEvent}s, the linked text stays visible (underlined)</li>
+ * <li>SEND and A wrap the (underlined) link text in OSC 8 hyperlinks with a {@link MUDLink} URI
+ *     - multiple commands become a menu. An additional {@link MXPLinkEvent} describes the link.</li>
  * <li>FRAME becomes {@link OpenFrame} / {@link CloseFrame}. Text sent to a frame
  *     with DEST currently remains in the main window.</li>
  * <li>VERSION and SUPPORT requests of the server are answered</li>
@@ -108,7 +111,18 @@ public class MXPProcessor implements MUDEventProcessor {
 		String hint;
 		boolean prompt;
 		final StringBuilder text = new StringBuilder();
+		/**
+		 * The URI depends on the link text, but the OSC 8 sequence must be sent
+		 * before it. So the events of the link are held back until it is closed:
+		 * events from previous calls, and the index in the current result list
+		 * where the link content starts.
+		 */
+		final List<PipeEvent> held = new ArrayList<>();
+		int heldFrom;
 	}
+
+	/** Close links that are open for too many events, e.g. a missing &lt;/SEND&gt; */
+	private static final int MAX_HELD_EVENTS = 500;
 
 	/** A gauge requested by the server */
 	private record Gauge(String entity, String max, String caption, String color) {}
@@ -135,6 +149,11 @@ public class MXPProcessor implements MUDEventProcessor {
 	private final Map<Integer, String> lineTagElements = new HashMap<>();
 	/** Element opened by a line tag, closed at the end of the line */
 	private String lineTagElement;
+	/**
+	 * Currently valid element declarations, in the order they were first
+	 * received. Key is type and lower case name, e.g. "element:ex"
+	 */
+	private final Map<String, String> definitions = new LinkedHashMap<>();
 
 	//-------------------------------------------------------------------
 	public MXPProcessor() {
@@ -170,10 +189,10 @@ public class MXPProcessor implements MUDEventProcessor {
 
 	//-------------------------------------------------------------------
 	/**
-	 * @return All custom element definitions received so far
+	 * @return All currently valid custom element declarations, one per line
 	 */
 	public String getDefinitions() {
-		return context.getDTD();
+		return String.join("\n", definitions.values());
 	}
 
 	//-------------------------------------------------------------------
@@ -196,8 +215,10 @@ public class MXPProcessor implements MUDEventProcessor {
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
 		if (event instanceof OptionStateEvent state && state.getOption() instanceof MXPOption) {
+			// Don't lose the text of an unfinished link
+			List<PipeEvent> held = (!state.isActive() && link != null) ? new ArrayList<>(link.held) : List.of();
 			setActive(state.isActive());
-			return List.of();
+			return held;
 		}
 		if (!context.isMxpActive()) {
 			return List.of(event);
@@ -230,6 +251,10 @@ public class MXPProcessor implements MUDEventProcessor {
 					lineHasText = false;
 					lineHasHiddenTag = false;
 				}
+				if (c0.getCode() == C0Code.LF) {
+					// Links don't span lines
+					endLink(result);
+				}
 				if (!swallow) {
 					result.add(event);
 				}
@@ -250,7 +275,29 @@ public class MXPProcessor implements MUDEventProcessor {
 			logger.log(Level.ERROR, "Failed processing MXP in " + event, e);
 			result.add(event);
 		}
+		holdLinkContent(result);
 		return result;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Keep back the events of a link that is still open
+	 */
+	private void holdLinkContent(List<PipeEvent> result) {
+		if (link == null)
+			return;
+		List<PipeEvent> content = result.subList(Math.min(link.heldFrom, result.size()), result.size());
+		link.held.addAll(content);
+		content.clear();
+		if (link.held.size() > MAX_HELD_EVENTS) {
+			logger.log(Level.WARNING, "MXP link not closed after {0} events - closing it", MAX_HELD_EVENTS);
+			// Everything in the result list belongs to the time before the link
+			link.heldFrom = result.size();
+			endLink(result);
+		} else {
+			// The next call starts with link content
+			link.heldFrom = 0;
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -521,7 +568,7 @@ public class MXPProcessor implements MUDEventProcessor {
 			if (!closing) sendSupports(parsed);
 		}
 		case "RESET" -> {
-			link = null;
+			endLink(result);
 			varName = null;
 			result.add(sgr(Meaning.RESET));
 		}
@@ -567,8 +614,8 @@ public class MXPProcessor implements MUDEventProcessor {
 		if (open.prompt && "prompt".equalsIgnoreCase(open.href)) {
 			open.href = null;
 		}
+		open.heldFrom = result.size();
 		link = open;
-		result.add(sgr(Meaning.UNDERLINE_ON));
 	}
 
 	//-------------------------------------------------------------------
@@ -577,13 +624,83 @@ public class MXPProcessor implements MUDEventProcessor {
 			return;
 		OpenLink closed = link;
 		link = null;
-		result.add(sgr(Meaning.UNDERLINE_OFF));
+		// Collect the events of the link text
+		List<PipeEvent> current = result.subList(Math.min(closed.heldFrom, result.size()), result.size());
+		List<PipeEvent> content = new ArrayList<>(closed.held);
+		content.addAll(current);
+		current.clear();
+
 		String text = closed.text.toString();
 		String href = (closed.href == null || closed.href.isBlank())
 				? text
 				: closed.href.replace("&text;", text);
 		String hint = (closed.hint != null) ? closed.hint.replace("&text;", text) : null;
-		result.add(new MXPLinkEvent(closed.type, href, hint, closed.prompt, text));
+		MXPLinkEvent event = new MXPLinkEvent(closed.type, href, hint, closed.prompt, text);
+		MUDLink mudLink = toMUDLink(event);
+
+		if (mudLink != null) result.add(osc8(mudLink.toOsc8URI()));
+		result.add(sgr(Meaning.UNDERLINE_ON));
+		result.addAll(content);
+		result.add(sgr(Meaning.UNDERLINE_OFF));
+		if (mudLink != null) result.add(osc8(""));
+		result.add(event);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * OSC 8 ; ; URI ST - an empty URI ends the hyperlink
+	 */
+	private static ANSIEvent osc8(String uri) {
+		return new ANSIEvent(new XtermTextParameter(8, ";" + uri));
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Convert an MXP link to a hyperlink. Multiple commands
+	 * (<code>href="a|b"</code>) become a <code>local:</code> link with a
+	 * menu, which opens on click. If there is one more hint
+	 * than commands, the first hint is the tooltip and the others label
+	 * the menu entries.
+	 *
+	 * @return The hyperlink, or NULL if there is nothing to click
+	 */
+	static MUDLink toMUDLink(MXPLinkEvent event) {
+		String hint = (event.hint() != null && !event.hint().isBlank()) ? event.hint() : null;
+		if (event.type() == MXPLinkEvent.Type.LINK) {
+			if (event.href() == null || event.href().isBlank())
+				return null;
+			return new MUDLink(event.href().strip(), null, hint, null);
+		}
+		List<String> commands = event.commands();
+		if (commands.isEmpty())
+			return null;
+		if (commands.size() == 1) {
+			return new MUDLink(commandURI(commands.get(0), event.prompt()), null, hint, null);
+		}
+		// Popup menu
+		List<String> hints = (hint != null) ? List.of(hint.split("\\|", -1)) : List.of();
+		String tooltip = null;
+		List<String> labels = commands;
+		if (hints.size() == commands.size() + 1) {
+			tooltip = hints.get(0);
+			labels = hints.subList(1, hints.size());
+		} else if (hints.size() == commands.size()) {
+			labels = hints;
+		} else {
+			tooltip = hint;
+		}
+		List<MUDLink.MenuEntry> menu = new ArrayList<>();
+		for (int i = 0; i < commands.size(); i++) {
+			String label = labels.get(i).isBlank() ? commands.get(i) : labels.get(i);
+			menu.add(new MUDLink.MenuEntry(label, commandURI(commands.get(i), event.prompt())));
+		}
+		// MXP opens the menu on click - "local:" links do the same
+		return new MUDLink("local:", null, tooltip, menu);
+	}
+
+	//-------------------------------------------------------------------
+	private static String commandURI(String command, boolean prompt) {
+		return prompt ? MUDLink.promptURI(command) : MUDLink.sendURI(command);
 	}
 
 	//-------------------------------------------------------------------
@@ -804,11 +921,17 @@ public class MXPProcessor implements MUDEventProcessor {
 				definition = args.get(1);
 			}
 			boolean open = args.stream().skip(1).anyMatch(a -> a.equalsIgnoreCase("OPEN"));
+			String declaration = "<" + trimmed + ">";
+			String key = "element:" + name.toLowerCase(Locale.ROOT);
 			if (parsed.hasAttribute("delete")) {
 				// MXPContext cannot remove elements - an empty definition disables it
 				definition = "";
+				definitions.remove(key);
+				definitions.remove("attlist:" + name.toLowerCase(Locale.ROOT));
+			} else {
+				// A new declaration replaces the previous one at its position
+				definitions.put(key, declaration);
 			}
-			context.appendDTD("<" + trimmed + ">\n");
 			context.registerElement(new MXPElementDefinition(name, definition, parsed.getAttribute("att"), open));
 			// Element that can be applied to a whole line with ESC[#z
 			lineTagElements.values().remove(name);
@@ -816,11 +939,13 @@ public class MXPProcessor implements MUDEventProcessor {
 			if (lineTag != null && lineTag >= 20 && lineTag <= 99 && !parsed.hasAttribute("delete")) {
 				lineTagElements.put(lineTag, name);
 			}
-			result.add(new MXPDefinitionsEvent(context.getDTD()));
+			result.add(new MXPDefinitionsEvent(declaration, definitions));
 		}
 		case "!ATTLIST", "!AT" -> {
-			context.appendDTD("<" + trimmed + ">\n");
-			result.add(new MXPDefinitionsEvent(context.getDTD()));
+			if (args.isEmpty()) return;
+			String declaration = "<" + trimmed + ">";
+			definitions.put("attlist:" + args.get(0).toLowerCase(Locale.ROOT), declaration);
+			result.add(new MXPDefinitionsEvent(declaration, definitions));
 		}
 		case "!ENTITY", "!EN" -> {
 			if (args.isEmpty()) return;
