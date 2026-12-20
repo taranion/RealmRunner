@@ -50,6 +50,15 @@ public class MUDMappingProtocol {
         public String direction;
         @Attribute
         public String target;
+        /** IRE: area id of the target room, if it lies in another area */
+        @Attribute(required = false)
+        public String tgarea;
+        /** IRE/Mudlet door state: 1=open, 2=closed, 3=locked */
+        @Attribute(required = false)
+        public Integer door;
+        /** IRE: 1 if the exit is hidden */
+        @Attribute(required = false)
+        public Integer hidden;
     }
 
     @Getter
@@ -62,6 +71,11 @@ public class MUDMappingProtocol {
         public String id;
         @Attribute
         public String name;
+        /** IRE: map offset of the area (usually 0) */
+        @Attribute(required = false)
+        public Integer x;
+        @Attribute(required = false)
+        public Integer y;
     }
 
     @Getter
@@ -76,6 +90,9 @@ public class MUDMappingProtocol {
         public String name;
         @Attribute(required = false)
         public String color;
+        /** IRE: color as HTML hex code, e.g. "#d7875f" */
+        @Attribute(required = false)
+        public String htmlcolor;
     }
 
     @Getter
@@ -92,6 +109,18 @@ public class MUDMappingProtocol {
         public String title;
         @Attribute(required = false)
         public String environment;
+        /** IRE: individual room color, e.g. "#34" */
+        @Attribute(required = false)
+        public String color;
+        /** IRE: 1 for important rooms (landmarks) */
+        @Attribute(required = false)
+        public Integer important;
+        /** IRE: map marker, e.g. "clear" */
+        @Attribute(required = false)
+        public String marker;
+        /** IRE: direction the marker points to */
+        @Attribute(required = false)
+        public String markerdir;
         @Element(required = false)
         public MMPCoord coord;
         @ElementList(entry = "exit", type = MMPExit.class, inline = true, required = false)

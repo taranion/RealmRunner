@@ -63,7 +63,7 @@ public class MUDMapperProcessorTest {
         info.setNum(35304);
         info.setName("Academy Grounds");
         info.setZone("academy");
-        info.setExits(Map.of("e", 35305, "w", 35303));
+        info.setExits(Map.of("e", 35305L, "w", 35303L));
 
         GMCPCommandEvent gce = new GMCPCommandEvent(null, info);
         List<PipeEvent> emitted = processor.onReceiveFromRemote(gce);
@@ -463,5 +463,77 @@ public class MUDMapperProcessorTest {
         assertEquals("indoor", porch.getTerrain());
 
         java.nio.file.Files.deleteIfExists(tempMmp);
+    }
+
+    @Test
+    void testNormalizeMmpUrl() {
+        // IRE style: URL without scheme, followed by room coordinates
+        assertEquals("https://www.starmourn.com/irex/maps/clientmap.php?map=124&building=0&level=0",
+                MUDMapperProcessor.normalizeMmpUrl("www.starmourn.com/irex/maps/clientmap.php?map=124&building=0&level=0 8 5"));
+        assertEquals("http://example.org/map.xml", MUDMapperProcessor.normalizeMmpUrl("  http://example.org/map.xml  "));
+        assertEquals("https://example.org/map.xml", MUDMapperProcessor.normalizeMmpUrl("//example.org/map.xml"));
+        assertEquals("file:///tmp/map.xml", MUDMapperProcessor.normalizeMmpUrl("file:///tmp/map.xml"));
+        assertEquals("/tmp/map.xml", MUDMapperProcessor.normalizeMmpUrl("/tmp/map.xml 1 2"));
+        assertNull(MUDMapperProcessor.normalizeMmpUrl("   "));
+        assertNull(MUDMapperProcessor.normalizeMmpUrl(null));
+    }
+
+    private static final String MINI_MMP = """
+        <?xml version="1.0"?>
+        <map>
+        <areas><area id="7" name="Testville" /></areas>
+        <rooms>
+           <room id="70" area="7" title="Square" environment="1"><coord x="0" y="0" z="0" /><exit direction="north" target="71" /></room>
+           <room id="71" area="7" title="Gate" environment="1"><coord x="0" y="1" z="0" /><exit direction="south" target="70" /></room>
+        </rooms>
+        <environments><environment id="1" name="urban" color="116" htmlcolor="#87d7d7" /></environments>
+        </map>
+        """;
+
+    @Test
+    void testClientMapLoadsMMP() throws Exception {
+        java.nio.file.Path tempMmp = java.nio.file.Files.createTempFile("client_map", ".xml");
+        try {
+            java.nio.file.Files.writeString(tempMmp, MINI_MMP);
+            MUDEventPipeline pipeline = new MUDEventPipeline("ClientMapPipeline");
+            pipeline.then(processor);
+
+            pipeline.fireReceive(new GMCPCommandEvent(null,
+                    new org.prelle.mud4j.gmcp.Client.Map(tempMmp.toUri().toString())));
+
+            MapGraph graph = processor.getWorldMap().getZoneGraph("Testville");
+            assertNotNull(graph);
+            assertEquals(2, graph.size());
+            assertEquals("Testville", processor.getWorldMap().getZoneForArea("7"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(tempMmp);
+        }
+    }
+
+    @Test
+    void testFailedMapUrlIsNotRetried() throws Exception {
+        java.nio.file.Path tempMap = java.nio.file.Files.createTempFile("web_map", ".xml");
+        try {
+            // IRE Room.Info "map" points to a web page, not to an MMP document
+            java.nio.file.Files.writeString(tempMap, "<!DOCTYPE html><html><body>map</body></html>");
+            MUDEventPipeline pipeline = new MUDEventPipeline("FailedMapPipeline");
+            pipeline.then(processor);
+
+            RoomInfo roomInfo = new RoomInfo();
+            roomInfo.setNum(70);
+            roomInfo.setName("Square");
+            roomInfo.setZone("Testville");
+            roomInfo.setMap(tempMap.toUri() + " 8 5");
+            pipeline.fireReceive(new GMCPCommandEvent(null, roomInfo));
+            assertEquals(1, processor.getWorldMap().getZoneGraph("Testville").size());
+
+            // Even if the URL would deliver a map now, it is not requested again
+            java.nio.file.Files.writeString(tempMap, MINI_MMP);
+            pipeline.fireReceive(new GMCPCommandEvent(null, roomInfo));
+            assertEquals(1, processor.getWorldMap().getZoneGraph("Testville").size());
+            assertNull(processor.getWorldMap().getZoneForArea("7"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(tempMap);
+        }
     }
 }

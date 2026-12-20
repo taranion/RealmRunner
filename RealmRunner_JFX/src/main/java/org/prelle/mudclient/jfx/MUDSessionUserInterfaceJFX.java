@@ -2,11 +2,6 @@ package org.prelle.mudclient.jfx;
 
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpResponse.BodyHandlers;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -16,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.prelle.ghostty.GhosttyTerminalView;
@@ -64,6 +60,7 @@ import org.prelle.realmrunner.network.ConnectionLostEvent;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MUDSessionUserInterface;
+import org.prelle.realmrunner.mssp.MSSPInfo;
 import org.prelle.realmrunner.mxp.MXPDefinitionsEvent;
 import org.prelle.realmrunner.mxp.MXPLinkEvent;
 import org.prelle.telnet.protocol.OptionStateEvent;
@@ -104,6 +101,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private Tab tabPlay;
 	private Tab tabSettings;
 	private Tab tabMXP;
+	private Tab tabMSSP;
+	private MSSPView msspView;
 	private Tab tabDebug;
 	private DebugEventView debugView;
 	
@@ -159,6 +158,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private List<HistoryEntry> history;
 
 	private transient MUDSession session;
+	private Consumer<MSSPInfo> msspListener;
+
+	//-------------------------------------------------------------------
+	public void setMSSPListener(Consumer<MSSPInfo> listener) {
+		this.msspListener = listener;
+	}
 
 	//-------------------------------------------------------------------
 	/**
@@ -327,6 +332,10 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		mxpArea.setPromptText("No MXP custom tags defined for this session.");
 		tabMXP = new Tab("MXP", mxpArea);
 
+		// MSSP tab: shown dynamically once MSSP data is received
+		msspView = new MSSPView();
+		tabMSSP = new Tab("MSSP", msspView);
+
 		// Debug tab: last received pipeline events
 		debugView = new DebugEventView();
 		tabDebug = new Tab("Debug", debugView);
@@ -352,8 +361,25 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	}
 
 	//-------------------------------------------------------------------
+	private boolean isMuddownSession() {
+		return session != null && session.getConnection() != null && session.getConnection().isSupportsMUDDown();
+	}
+
+	//-------------------------------------------------------------------
+	private void echoMuddownCommand(String text) {
+		if (console != null && text != null && !text.isBlank()) {
+			console.writeToTerminal("\u001b[32m> " + text + "\u001b[39m\r\n");
+		}
+	}
+
+	//-------------------------------------------------------------------
 	private void sendInput(String text) {
-		console.sendUserInput(text);
+		if (isMuddownSession()) {
+			echoMuddownCommand(text);
+			session.sendUserInput(text);
+		} else {
+			console.sendUserInput(text);
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -434,34 +460,28 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		}
 
 		if (roomEntitiesView != null) {
-			roomEntitiesView.setCommandSender(text -> {
-				if (session != null) {
-					session.sendUserInput(text);
-				}
-			});
+			roomEntitiesView.setCommandSender(this::sendFromPanel);
 		}
 
 		if (inventoryView != null) {
-			inventoryView.setCommandSender(text -> {
-				if (session != null) {
-					session.sendUserInput(text);
-				}
-			});
+			inventoryView.setCommandSender(this::sendFromPanel);
 		}
 		if (equipmentView != null) {
-			equipmentView.setCommandSender(text -> {
-				if (session != null) {
-					session.sendUserInput(text);
-				}
-			});
+			equipmentView.setCommandSender(this::sendFromPanel);
 		}
 
 		if (questView != null) {
-			questView.setCommandSender(text -> {
-				if (session != null) {
-					session.sendUserInput(text);
-				}
-			});
+			questView.setCommandSender(this::sendFromPanel);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void sendFromPanel(String text) {
+		if (session != null) {
+			if (isMuddownSession()) {
+				echoMuddownCommand(text);
+			}
+			session.sendUserInput(text);
 		}
 	}
 
@@ -497,6 +517,30 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		}
 	}
 
+	//-------------------------------------------------------------------
+	/**
+	 * Show the MSSP properties sent by the server in the MSSP tab, keeping
+	 * the debug tab last.
+	 */
+	private void showMSSPInfo(MSSPInfo info) {
+		Runnable update = () -> {
+			if (info != null && !info.isEmpty()) {
+				if (!sessionTabs.getTabs().contains(tabMSSP)) {
+					int pos = sessionTabs.getTabs().indexOf(tabDebug);
+					sessionTabs.getTabs().add(pos >= 0 ? pos : sessionTabs.getTabs().size(), tabMSSP);
+				}
+				msspView.setMSSPInfo(info);
+			} else {
+				sessionTabs.getTabs().remove(tabMSSP);
+			}
+		};
+		if (Platform.isFxApplicationThread()) {
+			update.run();
+		} else {
+			Platform.runLater(update);
+		}
+	}
+
 	
 	//-------------------------------------------------------------------
 	/**
@@ -515,8 +559,8 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
 		if (event instanceof TelnetCommandEvent telnet) {
 			if (telnet.getWrapped() instanceof MSSPDataEvent mssp) {
-				logger.log(Level.INFO, "MSSP Data: "+mssp.getData());
-				processMSSPData(mssp.getData());
+				logger.log(Level.INFO, "MSSP Data: {0}", mssp.getMultiData());
+				processMSSPInfo(MSSPInfo.fromEvent(mssp));
 				return List.of();
 			}
 		} else if (event instanceof ConnectionLostEvent lost) {
@@ -585,6 +629,11 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			return List.of();
 		} else if (event instanceof OptionStateEvent) {
 			// Telnet option states are only of interest for protocol processors
+			return List.of();
+		} else if (event instanceof org.prelle.realmrunner.network.MUDDownMessageEvent muddown) {
+			// Structured MUDdown envelope (rendered ANSI already passed separately)
+			// TODO: feed room, entities, and meta.inventoryState into side panels
+			logger.log(Level.DEBUG, "MUDdown envelope: {0}", muddown);
 			return List.of();
 		}
 		
@@ -1211,26 +1260,11 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		return List.of(event);
 	}
 
-	private void processMSSPData(Map<String, String> data) {
-		// TODO Auto-generated method stub
-		String icon = data.get("ICON");
-		if (icon!=null) {
-			logger.log(Level.ERROR, "Downloading ICON from "+icon);
-			HttpClient client = HttpClient.newHttpClient();
-			HttpRequest request = HttpRequest.newBuilder()
-					.uri(java.net.URI.create(icon))
-					.build();
-			try {
-				HttpResponse<byte[]> resp = client.send(request, BodyHandlers.ofByteArray());
-				DataFileManager.getCurrentDataDir(session).resolve("icon.png").toFile().delete();
-				// Store file
-				logger.log(Level.ERROR, "Write to "+DataFileManager.getCurrentDataDir(session).resolve("icon.png"));
-				Files.write(DataFileManager.getCurrentDataDir(session).resolve("icon.png"), resp.body());
-				
-			} catch (Exception e) {
-				// TODO Auto-generated catch block
-				e.printStackTrace();
-			}
+	private void processMSSPInfo(MSSPInfo info) {
+		if (info == null || info.isEmpty()) return;
+		showMSSPInfo(info);
+		if (msspListener != null) {
+			msspListener.accept(info);
 		}
 	}
 

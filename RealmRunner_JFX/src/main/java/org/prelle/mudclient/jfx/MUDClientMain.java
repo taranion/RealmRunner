@@ -16,6 +16,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.prelle.ansi.AParsedElement;
 import org.prelle.ansi.commands.DeviceAttributes;
@@ -26,9 +31,13 @@ import org.prelle.realmrunner.network.MUDSession;
 import org.prelle.realmrunner.network.MainConfig;
 import org.prelle.realmrunner.network.PlayHistory;
 import org.prelle.realmrunner.gmcp.ServerHello;
+import org.prelle.realmrunner.mssp.MSSPInfo;
+import org.prelle.realmrunner.mssp.MSSPScanner;
 import org.prelle.mudclient.jfx.theme.AppThemes;
 import org.prelle.mudclient.jfx.theme.ThemeSwitcher;
+import org.prelle.mudclient.jfx.welcome.KnownWorld;
 import org.prelle.realmrunner.network.SoundManager;
+import org.prelle.realmrunner.network.WebsocketMUDConnection;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.introspector.Property;
@@ -97,6 +106,7 @@ public class MUDClientMain extends Application {
 	private ThemeSwitcher themeSwitcher;
 	
 	private SoundManager soundManager;
+	private final AtomicBoolean rescanRunning = new AtomicBoolean(false);
 
 	//-------------------------------------------------------------------
 	/**
@@ -160,6 +170,7 @@ public class MUDClientMain extends Application {
 		tabs = new TabPane();
 		// Add welcome pane
 		welcome = new WelcomePane( (name,cfg) -> connectWith(name,cfg, stage));
+		welcome.setOnRescan(this::rescanMissingMSSP);
 		var mainTab = new Tab("Start", welcome);
 		mainTab.setClosable(false);
 		tabs.getTabs().add(mainTab);
@@ -258,6 +269,7 @@ public class MUDClientMain extends Application {
 		logger.log(Level.INFO, "Connect with {0}", connectWith);
 		
 		MUDSessionUserInterfaceJFX ui = new MUDSessionUserInterfaceJFX();
+		ui.setMSSPListener(info -> onMSSPReceived(name, connectWith, info));
 		
 		// Start a new MUDSession
 		try {
@@ -265,6 +277,7 @@ public class MUDClientMain extends Application {
 					.withWorld(name)
 					.withTarget(getTargetURI(connectWith))
 					.withUserInterface(ui)
+					.withWebsocketSubprotocol(connectWith.getWebsocketSubprotocol())
 					.withMxpEnabled(connectWith.isMXPEnabled())
 //					.setClientConfig(connectWith)
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")
@@ -290,6 +303,11 @@ public class MUDClientMain extends Application {
 				// Remember for "Continue" on the start screen
 				if (playHistory!=null) {
 					playHistory.recordPlay(name, connectWith);
+					if (session.getConnection() instanceof WebsocketMUDConnection ws
+							&& ws.getNegotiatedSubprotocol() != null
+							&& !ws.getNegotiatedSubprotocol().isBlank()) {
+						playHistory.updateWebSocketSubprotocol(name, connectWith, ws.getNegotiatedSubprotocol());
+					}
 					welcome.setData(mainConfig, playHistory);
 				}
 				
@@ -322,6 +340,95 @@ public class MUDClientMain extends Application {
 			// TODO Auto-generated catch block
 			e.printStackTrace();
 		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Persist MSSP metadata received during a live session, download the
+	 * server icon in the background if advertised, and refresh the start screen.
+	 */
+	private void onMSSPReceived(String worldName, Config config, MSSPInfo info) {
+		if (info == null || info.isEmpty()) return;
+		if (playHistory != null) {
+			playHistory.updateMSSP(worldName, config, info);
+		}
+		Platform.runLater(() -> welcome.setData(mainConfig, playHistory));
+		String iconUrl = info.icon();
+		if (iconUrl != null) {
+			Thread.ofVirtual().name("MSSP-Icon-" + worldName).start(() -> {
+				if (MSSPScanner.downloadIcon(worldName, iconUrl).isPresent()) {
+					Platform.runLater(() -> welcome.setData(mainConfig, playHistory));
+				}
+			});
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Scan all known worlds that do not yet have MSSP metadata in a bounded
+	 * background task, updating PlayHistory, icons, and the welcome UI.
+	 */
+	private void rescanMissingMSSP() {
+		if (!rescanRunning.compareAndSet(false, true)) return;
+
+		List<KnownWorld> targets = KnownWorld.collect(mainConfig, playHistory).stream()
+				.filter(w -> !w.hasMSSP())
+				.toList();
+		if (targets.isEmpty()) {
+			rescanRunning.set(false);
+			welcome.setScanState(false, Localization.getString("rescan.none"));
+			return;
+		}
+
+		int total = targets.size();
+		welcome.setScanState(true, String.format(Localization.getString("rescan.scanning"), 0, total));
+
+		Thread.ofVirtual().name("MSSP-Rescan").start(() -> {
+			Semaphore limit = new Semaphore(5);
+			CountDownLatch latch = new CountDownLatch(total);
+			AtomicInteger done = new AtomicInteger();
+			AtomicInteger updated = new AtomicInteger();
+			try {
+				for (KnownWorld world : targets) {
+					Thread.ofVirtual().name("MSSP-Scan-" + world.name()).start(() -> {
+						try {
+							limit.acquire();
+							Optional<MSSPInfo> result = MSSPScanner.scan(world.config());
+							if (result.isPresent()) {
+								MSSPInfo info = result.get();
+								if (playHistory != null) {
+									playHistory.updateMSSP(world.name(), world.config(), info);
+								}
+								if (info.icon() != null) {
+									MSSPScanner.downloadIcon(world.name(), info.icon());
+								}
+								updated.incrementAndGet();
+								Platform.runLater(() -> welcome.setData(mainConfig, playHistory));
+							}
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+						} finally {
+							limit.release();
+							int completed = done.incrementAndGet();
+							Platform.runLater(() -> welcome.setScanState(
+									completed < total,
+									String.format(Localization.getString("rescan.scanning"), completed, total)));
+							latch.countDown();
+						}
+					});
+				}
+				latch.await();
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			} finally {
+				rescanRunning.set(false);
+				int updatedCount = updated.get();
+				Platform.runLater(() -> {
+					welcome.setData(mainConfig, playHistory);
+					welcome.setScanState(false, String.format(Localization.getString("rescan.done"), total, updatedCount));
+				});
+			}
+		});
 	}
 
 }

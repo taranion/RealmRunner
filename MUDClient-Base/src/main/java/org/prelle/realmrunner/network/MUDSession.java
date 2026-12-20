@@ -35,6 +35,7 @@ import org.prelle.realmrunner.mapper.MUDMapperProcessor;
 import org.prelle.realmrunner.mapper.graph.WorldMap;
 import org.prelle.realmrunner.mxp.MXPProcessor;
 import org.prelle.telnet.mud.MUDServerDataProtocol;
+import org.prelle.telnet.mud.MUDServerStatusProtocol;
 import org.prelle.telnet.mud.MUDTerminalTypeStandard;
 import org.prelle.telnet.option.CommunicationRole;
 import org.prelle.telnet.option.EchoMode;
@@ -142,6 +143,7 @@ public class MUDSession implements MUDEventProcessor {
 				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
 				new TelnetWindowSize(),
 				new MUDServerDataProtocol(),
+				new MUDServerStatusProtocol(),
 				gmcp
 				);
 		if (mxpEnabled) {
@@ -207,11 +209,43 @@ public class MUDSession implements MUDEventProcessor {
     	ClientMUDDownParser mudDownReceiver = new ClientMUDDownParser();
     	mapper = new MUDMapperProcessor();
 		initMapperPersistence();
+		ANSILayer ansi = new ANSILayer() {
+			private final StringBuilder lineBuffer = new StringBuilder();
+
+			@Override
+			public List<PipeEvent> onSendToRemote(PipeEvent event) {
+				if (event instanceof org.prelle.mudevents.ansi.ANSIEvent ansiEvent) {
+					var frag = ansiEvent.getFragment();
+					if (frag instanceof org.prelle.ansi.PrintableFragment pf) {
+						synchronized (lineBuffer) {
+							lineBuffer.append(pf.getText());
+						}
+						return List.of();
+					}
+					if (frag instanceof org.prelle.ansi.C0Fragment c0
+							&& (c0.getCode() == org.prelle.ansi.C0Code.CR
+							|| c0.getCode() == org.prelle.ansi.C0Code.LF)) {
+						String line;
+						synchronized (lineBuffer) {
+							if (lineBuffer.isEmpty()) {
+								return List.of();
+							}
+							line = lineBuffer.toString();
+							lineBuffer.setLength(0);
+						}
+						return List.of(new org.prelle.mudevents.game.UserTypedEvent(line));
+					}
+					return List.of();
+				}
+				return List.of(event);
+			}
+		};
 		media = new MediaPlayerProcessor(this);
     	pipeline
     		.then(connection)
     		.then(mudDownReceiver)
     		.then(mapper)
+    		.then(ansi)
     		.then(recorder)
     		.then(media);
     }

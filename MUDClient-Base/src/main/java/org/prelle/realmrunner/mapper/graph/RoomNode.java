@@ -20,6 +20,8 @@ public class RoomNode {
     private String name;
     private String zone;
     private String terrain;
+    /** Indoor flag reported by the server - {@code null} when unknown */
+    private Boolean indoors;
     private Coord3D coord;
     private boolean visited;
     private boolean current;
@@ -166,6 +168,29 @@ public class RoomNode {
 
     public void setTerrain(String terrain) {
         this.terrain = terrain;
+    }
+
+    /**
+     * @return the indoor flag as reported by the server, or {@code null} if unknown
+     */
+    public Boolean getIndoors() {
+        return indoors;
+    }
+
+    public void setIndoors(Boolean indoors) {
+        this.indoors = indoors;
+    }
+
+    /**
+     * A room counts as indoors if the server flagged it as such, or - lacking
+     * such a flag - if its terrain is called "inside"/"indoors".
+     */
+    public boolean isIndoors() {
+        if (indoors != null) {
+            return indoors;
+        }
+        return terrain != null
+                && (terrain.equalsIgnoreCase("inside") || terrain.equalsIgnoreCase("indoors") || terrain.equalsIgnoreCase("indoor"));
     }
 
     public Coord3D getCoord() {

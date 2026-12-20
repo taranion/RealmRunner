@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.prelle.realmrunner.mssp.MSSPInfo;
+
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -37,17 +39,29 @@ public class PlayHistory {
 	public final static String FILE_NAME = "history.json";
 
 	/**
-	 * One played world
-	 * @param name        Name of the world (key)
-	 * @param protocol    How to connect
-	 * @param server      Host name
-	 * @param port        Port
-	 * @param url         Full URL, if one was used (websocket, telnets) - may be NULL
-	 * @param lastPlayed  When the last session was started
-	 * @param timesPlayed Number of sessions started
+	 * One played or scanned world
+	 * @param name          Name of the world (key)
+	 * @param protocol      How to connect
+	 * @param server        Host name
+	 * @param port          Port
+	 * @param url           Full URL, if one was used (websocket, telnets) - may be NULL
+	 * @param lastPlayed    When the last session was started - may be NULL if only scanned
+	 * @param timesPlayed   Number of sessions started
+	 * @param mssp          Last received MSSP metadata - may be NULL
+	 * @param msspUpdatedAt When MSSP metadata was last received/updated - may be NULL
+	 * @param websocketSubprotocol Negotiated or configured WebSocket subprotocol (e.g. "muddown") - may be NULL
 	 */
 	public static record PlayedWorld(String name, SessionProtocol protocol, String server, int port, URI url,
-			Instant lastPlayed, int timesPlayed) {
+			Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+
+		//-------------------------------------------------------------------
+		/**
+		 * Backwards-compatible constructor without WebSocket subprotocol.
+		 */
+		public PlayedWorld(String name, SessionProtocol protocol, String server, int port, URI url,
+				Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt) {
+			this(name, protocol, server, port, url, lastPlayed, timesPlayed, mssp, msspUpdatedAt, null);
+		}
 
 		//-------------------------------------------------------------------
 		/**
@@ -59,6 +73,7 @@ public class PlayHistory {
 			cfg.setServer(server);
 			cfg.setPort(port);
 			cfg.setUrl(url);
+			cfg.setWebsocketSubprotocol(websocketSubprotocol);
 			return cfg;
 		}
 	}
@@ -103,7 +118,59 @@ public class PlayHistory {
 	public synchronized void recordPlay(String name, Config cfg, Instant when) {
 		PlayedWorld old = worlds.remove(name);
 		int count = (old!=null ? old.timesPlayed() : 0) + 1;
-		worlds.put(name, new PlayedWorld(name, cfg.getProtocol(), cfg.getServer(), cfg.getPort(), cfg.getUrl(), when, count));
+		MSSPInfo mssp = old!=null ? old.mssp() : null;
+		Instant msspAt = old!=null ? old.msspUpdatedAt() : null;
+		String wsSub = (cfg.getWebsocketSubprotocol()!=null && !cfg.getWebsocketSubprotocol().isBlank())
+				? cfg.getWebsocketSubprotocol()
+				: (old!=null ? old.websocketSubprotocol() : null);
+		worlds.put(name, new PlayedWorld(name, cfg.getProtocol(), cfg.getServer(), cfg.getPort(), cfg.getUrl(), when, count, mssp, msspAt, wsSub));
+		save();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Store or update MSSP metadata for a world without changing its play
+	 * statistics. Works for both played and never-played configured worlds.
+	 */
+	public void updateMSSP(String name, Config cfg, MSSPInfo mssp) {
+		updateMSSP(name, cfg, mssp, Instant.now());
+	}
+
+	//-------------------------------------------------------------------
+	public synchronized void updateMSSP(String name, Config cfg, MSSPInfo mssp, Instant when) {
+		if (name == null || name.isBlank() || mssp == null || mssp.isEmpty()) return;
+		PlayedWorld old = worlds.get(name);
+		SessionProtocol proto = (cfg != null && cfg.getProtocol() != null) ? cfg.getProtocol() : (old != null ? old.protocol() : SessionProtocol.TELNET);
+		String server = (cfg != null && cfg.getServer() != null) ? cfg.getServer() : (old != null ? old.server() : null);
+		int port = (cfg != null && cfg.getPort() > 0) ? cfg.getPort() : (old != null ? old.port() : 23);
+		URI url = (cfg != null && cfg.getUrl() != null) ? cfg.getUrl() : (old != null ? old.url() : null);
+		Instant lastPlayed = old != null ? old.lastPlayed() : null;
+		int timesPlayed = old != null ? old.timesPlayed() : 0;
+		String wsSub = (old != null && old.websocketSubprotocol() != null)
+				? old.websocketSubprotocol()
+				: (cfg != null ? cfg.getWebsocketSubprotocol() : null);
+		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed, mssp, when, wsSub));
+		save();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Store or update the negotiated WebSocket subprotocol (e.g. "muddown")
+	 * for a world without changing its play statistics or MSSP data.
+	 */
+	public synchronized void updateWebSocketSubprotocol(String name, Config cfg, String subprotocol) {
+		if (name == null || name.isBlank() || subprotocol == null || subprotocol.isBlank()) return;
+		PlayedWorld old = worlds.get(name);
+		if (old != null && subprotocol.equals(old.websocketSubprotocol())) return;
+		SessionProtocol proto = (cfg != null && cfg.getProtocol() != null) ? cfg.getProtocol() : (old != null ? old.protocol() : SessionProtocol.WEBSOCKET);
+		String server = (cfg != null && cfg.getServer() != null) ? cfg.getServer() : (old != null ? old.server() : null);
+		int port = (cfg != null && cfg.getPort() > 0) ? cfg.getPort() : (old != null ? old.port() : 443);
+		URI url = (cfg != null && cfg.getUrl() != null) ? cfg.getUrl() : (old != null ? old.url() : null);
+		Instant lastPlayed = old != null ? old.lastPlayed() : null;
+		int timesPlayed = old != null ? old.timesPlayed() : 0;
+		MSSPInfo mssp = old != null ? old.mssp() : null;
+		Instant msspAt = old != null ? old.msspUpdatedAt() : null;
+		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed, mssp, msspAt, subprotocol));
 		save();
 	}
 
@@ -137,11 +204,33 @@ public class PlayHistory {
 				URI url = o.has("url") ? URI.create(o.get("url").getAsString()) : null;
 				Instant last = o.has("lastPlayed") ? Instant.parse(o.get("lastPlayed").getAsString()) : null;
 				int count = o.has("timesPlayed") ? o.get("timesPlayed").getAsInt() : 0;
-				worlds.put(name, new PlayedWorld(name, proto, server, port, url, last, count));
+				MSSPInfo mssp = o.has("mssp") ? readMSSP(o.get("mssp")) : null;
+				Instant msspAt = o.has("msspUpdatedAt") ? Instant.parse(o.get("msspUpdatedAt").getAsString()) : null;
+				String wsSub = o.has("websocketSubprotocol") ? o.get("websocketSubprotocol").getAsString() : null;
+				worlds.put(name, new PlayedWorld(name, proto, server, port, url, last, count, mssp, msspAt, wsSub));
 			} catch (RuntimeException ex) {
 				logger.log(Level.WARNING, "Ignore invalid history entry "+o+": "+ex);
 			}
 		}
+	}
+
+	//-------------------------------------------------------------------
+	private static MSSPInfo readMSSP(JsonElement elem) {
+		if (elem == null || !elem.isJsonObject()) return null;
+		Map<String, List<String>> map = new LinkedHashMap<>();
+		for (Map.Entry<String, JsonElement> entry : elem.getAsJsonObject().entrySet()) {
+			JsonElement val = entry.getValue();
+			if (val.isJsonArray()) {
+				List<String> values = new ArrayList<>();
+				for (JsonElement item : val.getAsJsonArray()) {
+					if (item.isJsonPrimitive()) values.add(item.getAsString());
+				}
+				if (!values.isEmpty()) map.put(entry.getKey(), values);
+			} else if (val.isJsonPrimitive()) {
+				map.put(entry.getKey(), List.of(val.getAsString()));
+			}
+		}
+		return map.isEmpty() ? null : new MSSPInfo(map);
 	}
 
 	//-------------------------------------------------------------------
@@ -156,6 +245,24 @@ public class PlayHistory {
 			if (w.url()!=null) o.addProperty("url", w.url().toString());
 			if (w.lastPlayed()!=null) o.addProperty("lastPlayed", w.lastPlayed().toString());
 			o.addProperty("timesPlayed", w.timesPlayed());
+			if (w.mssp()!=null && !w.mssp().isEmpty()) {
+				JsonObject msspObj = new JsonObject();
+				for (Map.Entry<String, List<String>> entry : w.mssp().raw().entrySet()) {
+					List<String> values = entry.getValue();
+					if (values.size() == 1) {
+						msspObj.addProperty(entry.getKey(), values.getFirst());
+					} else {
+						JsonArray vals = new JsonArray();
+						values.forEach(vals::add);
+						msspObj.add(entry.getKey(), vals);
+					}
+				}
+				o.add("mssp", msspObj);
+			}
+			if (w.msspUpdatedAt()!=null) o.addProperty("msspUpdatedAt", w.msspUpdatedAt().toString());
+			if (w.websocketSubprotocol()!=null && !w.websocketSubprotocol().isBlank()) {
+				o.addProperty("websocketSubprotocol", w.websocketSubprotocol());
+			}
 			array.add(o);
 		}
 		return new GsonBuilder().setPrettyPrinting().create().toJson(array);

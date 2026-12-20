@@ -45,4 +45,22 @@ public class PipeEventFormatterTest {
 		assertEquals(PipeEventFormatter.MAX_SUMMARY + 2, summary.length());
 	}
 
+	//-------------------------------------------------------------------
+	@Test
+	void muddownEventShowsMetaAndContent() {
+		var env = new org.prelle.muddown.MessageEnvelope();
+		env.setType(org.prelle.muddown.MessageType.NARRATIVE);
+		env.setMeta(java.util.Map.of("room_id", "town-square", "region", "northkeep"));
+		env.setMuddown("> A warm breeze blows.");
+		var event = new org.prelle.realmrunner.network.MUDDownMessageEvent(env);
+
+		String summary = PipeEventFormatter.summary(event);
+		assertTrue(summary.contains("MUDDown(NARRATIVE)"), summary);
+		assertTrue(summary.contains("A warm breeze blows."), summary);
+
+		String details = PipeEventFormatter.details(event);
+		assertTrue(details.contains("\"room_id\": \"town-square\""), details);
+		assertTrue(details.contains("> A warm breeze blows."), details);
+	}
+
 }

@@ -189,7 +189,7 @@ class ZoneWalkSimulationTest {
         RoomInfo info = new RoomInfo();
         info.setId(dto.id);
         try {
-            info.setNum(Integer.parseInt(dto.id));
+            info.setNum(Long.parseLong(dto.id));
         } catch (NumberFormatException ignored) {
         }
         info.setName(dto.name);
@@ -197,15 +197,15 @@ class ZoneWalkSimulationTest {
         if (terrain != null) {
             info.setEnvironment(terrain);
         }
-        Map<String, Integer> exits = new LinkedHashMap<>();
+        Map<String, Long> exits = new LinkedHashMap<>();
         Map<String, String> idexits = new LinkedHashMap<>();
         if (dto.exits != null) {
             for (Map.Entry<String, String> e : dto.exits.entrySet()) {
                 idexits.put(e.getKey(), e.getValue());
                 try {
-                    exits.put(e.getKey(), Integer.parseInt(e.getValue()));
+                    exits.put(e.getKey(), Long.parseLong(e.getValue()));
                 } catch (NumberFormatException ignored) {
-                    exits.put(e.getKey(), 0);
+                    exits.put(e.getKey(), 0L);
                 }
             }
         }

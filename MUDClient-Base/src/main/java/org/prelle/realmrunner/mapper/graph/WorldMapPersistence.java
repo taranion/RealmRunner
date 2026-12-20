@@ -99,6 +99,8 @@ public class WorldMapPersistence {
         boolean terrainServerDefined;
         List<TerrainDto> terrains = new ArrayList<>();
         Map<String, String> zoneFiles = new LinkedHashMap<>();
+        /** Server area id to zone id, see {@link WorldMap#resolveAreaZone} */
+        Map<String, String> areaZones = new LinkedHashMap<>();
     }
 
     static class TerrainDto {
@@ -141,6 +143,7 @@ public class WorldMapPersistence {
         String name;
         String zone;
         String terrain;
+        Boolean indoors;
         CoordDto coord;
         boolean visited;
         boolean authoritativeExits;
@@ -219,6 +222,7 @@ public class WorldMapPersistence {
             dto.version = FORMAT_VERSION;
             dto.currentZoneId = worldMap.getCurrentZoneId();
             dto.zoneFiles.putAll(zoneFiles);
+            new java.util.TreeMap<>(worldMap.getAreaZones()).forEach(dto.areaZones::put);
 
             TerrainPalette palette = worldMap.getTerrainPalette();
             dto.terrainServerDefined = palette.hasServerDefinitions();
@@ -271,6 +275,7 @@ public class WorldMapPersistence {
             r.name = room.getName();
             r.zone = room.getZone();
             r.terrain = room.getTerrain();
+            r.indoors = room.getIndoors();
             if (room.getCoord() != null) {
                 r.coord = new CoordDto(room.getCoord());
             }
@@ -336,6 +341,10 @@ public class WorldMapPersistence {
         if (dto == null) return false;
 
         boolean loadedAny = false;
+        if (dto.areaZones != null) {
+            dto.areaZones.forEach(worldMap::setZoneForArea);
+            worldMap.consumeAreaZonesDirty();
+        }
         if (dto.terrainServerDefined && dto.terrains != null && !dto.terrains.isEmpty()) {
             TerrainPalette palette = worldMap.getTerrainPalette();
             for (TerrainDto t : dto.terrains) {
@@ -417,6 +426,7 @@ public class WorldMapPersistence {
             node.setName(r.name);
             node.setZone(r.zone);
             node.setTerrain(r.terrain);
+            node.setIndoors(r.indoors);
             if (r.coord != null) {
                 node.setCoord(r.coord.toCoord3D());
             }

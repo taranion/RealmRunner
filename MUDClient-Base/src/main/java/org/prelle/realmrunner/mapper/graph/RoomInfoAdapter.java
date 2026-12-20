@@ -30,7 +30,8 @@ public class RoomInfoAdapter {
         // Determine zone
         String zoneId = roomInfo.getZone();
         if (zoneId == null || zoneId.isBlank()) {
-            zoneId = roomInfo.getArea();
+            String areaId = ireAreaId(roomInfo);
+            zoneId = (areaId != null) ? worldMap.resolveAreaZone(areaId, roomInfo.getArea()) : roomInfo.getArea();
         }
         if (zoneId == null || zoneId.isBlank()) {
             zoneId = "default";
@@ -62,7 +63,7 @@ public class RoomInfoAdapter {
 			}
 
 			// Record zone anchor if provided by server (e.g. Aardwolf world coordinates of this area)
-			if (roomInfo.getCoord() != null && graph.getZoneAnchor() == null) {
+			if (roomInfo.getCoord() != null && graph.getZoneAnchor() == null && ireAreaId(roomInfo) == null) {
 			    graph.setZoneAnchor(new Coord3D(roomInfo.getCoord().getX(), roomInfo.getCoord().getY(), roomInfo.getCoord().getZ()));
 			}
 
@@ -90,13 +91,15 @@ public class RoomInfoAdapter {
 			if (terrain == null || terrain.isBlank()) {
 			    terrain = roomInfo.getEnvironment();
 			}
-			String prevTerrain = room.getTerrain();
-			boolean insideChanged = false;
+			boolean wasInside = room.isIndoors();
 			if (terrain != null && !terrain.isBlank()) {
-			    String trimmed = terrain.trim();
-			    insideChanged = ("Inside".equalsIgnoreCase(trimmed) != "Inside".equalsIgnoreCase(prevTerrain));
-			    room.setTerrain(trimmed);
+			    room.setTerrain(terrain.trim());
 			}
+			Boolean indoors = detectIndoors(roomInfo);
+			if (indoors != null) {
+			    room.setIndoors(indoors);
+			}
+			boolean insideChanged = (room.isIndoors() != wasInside);
 			room.setCurrent(true);
 			room.setVisited(true);
 
@@ -120,8 +123,8 @@ public class RoomInfoAdapter {
 			        }
 			        // B. If not, does this room have an exit back to previous room?
 			        if (coord == null && roomInfo.getExits() != null) {
-			            for (Map.Entry<String, Integer> entry : roomInfo.getExits().entrySet()) {
-			                if (entry.getValue() != null && entry.getValue() != 0 && prevRoom.isKnownAs(String.valueOf(entry.getValue()))) {
+			            for (Map.Entry<String, Long> entry : roomInfo.getExits().entrySet()) {
+			                if (entry.getValue() != null && entry.getValue() != 0L && prevRoom.isKnownAs(String.valueOf(entry.getValue()))) {
 			                    Direction dir = Direction.parse(entry.getKey());
 			                    if (dir != null && dir.opposite() != null && dir.opposite().getDelta() != null) {
 			                        derivedDir = dir.opposite();
@@ -194,16 +197,16 @@ public class RoomInfoAdapter {
 			if (roomInfo.getExits() != null) {
 			    boolean hasAuthoritativeExits = !roomInfo.getExits().isEmpty();
 			    java.util.Set<Direction> reportedDirs = java.util.EnumSet.noneOf(Direction.class);
-			    for (Map.Entry<String, Integer> exitEntry : roomInfo.getExits().entrySet()) {
+			    for (Map.Entry<String, Long> exitEntry : roomInfo.getExits().entrySet()) {
 			        Direction dir = Direction.parse(exitEntry.getKey());
 			        if (dir == null) continue;
 			        if (dir != Direction.OTHER) {
 			            reportedDirs.add(dir);
 			        }
 
-			        Integer targetVnum = exitEntry.getValue();
+			        Long targetVnum = exitEntry.getValue();
 			        String rawId = (roomInfo.getIdexits() != null) ? roomInfo.getIdexits().get(exitEntry.getKey()) : null;
-			        List<String> targetKeys = roomKeys(graph, (targetVnum != null) ? targetVnum : 0, rawId);
+			        List<String> targetKeys = roomKeys(graph, (targetVnum != null) ? targetVnum : 0L, rawId);
 			        String targetId = targetKeys.isEmpty() ? null : targetKeys.get(0);
 			        if (targetId != null && !targetId.isBlank()) {
 			            // Ensure target room exists in graph (placeholder if not yet visited)
@@ -404,6 +407,49 @@ public class RoomInfoAdapter {
 
     //-------------------------------------------------------------------
     /**
+     * IRE games send {@code "coords": "<area>,<x>,<y>,<z>"} without a zone. The
+     * area number is the same as in their MMP maps and links both.
+     *
+     * @return the IRE area id, or {@code null} if this is no IRE style Room.Info
+     */
+    static String ireAreaId(RoomInfo roomInfo) {
+        if (roomInfo.getZone() != null && !roomInfo.getZone().isBlank()) {
+            return null; // e.g. Aardwolf: coord id is not an area
+        }
+        if (roomInfo.getCoord() == null || roomInfo.getGridCoord() != null) {
+            return null; // object form "coords":{"x":..} is a grid position
+        }
+        int id = roomInfo.getCoord().getId();
+        return (id > 0) ? String.valueOf(id) : null;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Determines whether the server reports the room as indoors. IRE games put
+     * this into {@code details} (e.g. {@code ["indoors"]}) while {@code environment}
+     * describes the terrain; Aardwolf sends {@code "outside": 0|1}.
+     *
+     * @return {@code TRUE}/{@code FALSE} if the server says so, {@code null} if unknown
+     */
+    static Boolean detectIndoors(RoomInfo roomInfo) {
+        if (roomInfo.getDetails() != null) {
+            for (String detail : roomInfo.getDetails()) {
+                if (detail == null) continue;
+                switch (detail.trim().toLowerCase()) {
+                    case "indoors", "indoor", "inside" -> { return Boolean.TRUE; }
+                    case "outdoors", "outdoor", "outside" -> { return Boolean.FALSE; }
+                    default -> { }
+                }
+            }
+        }
+        if (roomInfo.getOutside() != null) {
+            return roomInfo.getOutside() == 0;
+        }
+        return null;
+    }
+
+    //-------------------------------------------------------------------
+    /**
      * Collect all identifiers a server uses for one room. A textual id (like a path)
      * is preferred as the primary id, otherwise the number - in the "w/z/r" notation
      * if the graph already uses it (e.g. from an MMP map).
@@ -411,20 +457,20 @@ public class RoomInfoAdapter {
      * @param id    Textual room id, may be numeric or NULL
      * @return Distinct keys, preferred first. Empty if nothing is known.
      */
-    static List<String> roomKeys(MapGraph graph, int num, String id) {
+    static List<String> roomKeys(MapGraph graph, long num, String id) {
         List<String> keys = new ArrayList<>();
         String text = (id != null && !id.isBlank() && !"0".equals(id.trim())) ? id.trim() : null;
         if (text != null && !NUMERIC.matcher(text).matches()) {
             keys.add(text);
         }
-        int n = num;
-        if (n == 0 && text != null && NUMERIC.matcher(text).matches()) {
-            try { n = Integer.parseInt(text); } catch (NumberFormatException e) { keys.add(text); }
+        long n = num;
+        if (n == 0L && text != null && NUMERIC.matcher(text).matches()) {
+            try { n = Long.parseLong(text); } catch (NumberFormatException e) { keys.add(text); }
         }
-        if (n != 0) {
+        if (n != 0L) {
             String plain = String.valueOf(n);
-            int w = n / 1000000;
-            String slash = (w > 0) ? (w + "/" + ((n % 1000000) / 1000) + "/" + (n % 1000)) : null;
+            long w = n / 1000000L;
+            String slash = (w > 0L) ? (w + "/" + ((n % 1000000L) / 1000L) + "/" + (n % 1000L)) : null;
             boolean useSlash = slash != null && (graph.getRoom(slash) != null
                     || (graph.getRoom(plain) == null
                         && graph.getRooms().stream().anyMatch(r -> SLASH_ID.matcher(r.getId()).matches())));

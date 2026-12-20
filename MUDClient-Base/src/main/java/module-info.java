@@ -10,6 +10,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.mapper.graph;
 	exports org.prelle.realmrunner.mapper.mmp;
 	exports org.prelle.realmrunner.media;
+	exports org.prelle.realmrunner.mssp;
 	exports org.prelle.realmrunner.mxp;
 
 	opens org.prelle.realmrunner.mapper.mmp to simple.persist;
@@ -30,6 +31,7 @@ module org.prelle.mud.client.base {
 	requires com.google.gson;
 	requires org.prelle.muddown;
 	requires java.net.http;
+	requires java.xml;
 	requires transitive java.desktop;
 	requires jlayer;
 	requires org.chocosolver.solver;

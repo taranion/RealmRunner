@@ -492,7 +492,7 @@ public class GMCPClient implements MUDEventProcessor {
 	/** State of mudstd.char.stats.* and mudstd.char.skills.* */
 	private final CharTraitsTracker charTraits = new CharTraitsTracker();
 	private final LegacyCharTraits legacyTraits = new LegacyCharTraits();
-	private volatile int lastRoomNum;
+	private volatile long lastRoomNum;
 	private volatile int mudForgeRequests;
 	private volatile long lastMudForgeRequest;
 
@@ -592,7 +592,7 @@ public class GMCPClient implements MUDEventProcessor {
 
 	//-------------------------------------------------------------------
 	private List<PipeEvent> mudForgeRoomContent(java.util.Set<Integer> changedRooms, PipeEvent event) {
-		if (changedRooms.contains(lastRoomNum)) {
+		if (lastRoomNum >= Integer.MIN_VALUE && lastRoomNum <= Integer.MAX_VALUE && changedRooms.contains((int) lastRoomNum)) {
 			return List.of(event, mudForgeRoomEntities());
 		}
 		return List.of(event);
@@ -604,16 +604,18 @@ public class GMCPClient implements MUDEventProcessor {
 	 */
 	private PipeEvent mudForgeRoomEntities() {
 		List<EntityItem> items = new ArrayList<>();
-		for (MudForgeMapEntity e : mudForge.inRoom(lastRoomNum)) {
-			if (e.getName() == null || e.getName().isBlank()) continue;
-			String type = e.isPlayer() ? "player" : "mobile";
-			StringBuilder name = new StringBuilder(e.getName());
-			if (e.getLevel() > 0) name.append(" [").append(e.getLevel()).append("]");
-			if (e.getRank() >= 2) name.append(" \u2620");       // boss
-			else if (e.getRank() == 1) name.append(" \u2605");  // miniboss
-			if (e.isShop()) name.append(" \u2696");
-			// No actions available from this source
-			items.add(new EntityItem("mf#" + e.getId(), name.toString(), null, type, null, List.of()));
+		if (lastRoomNum >= Integer.MIN_VALUE && lastRoomNum <= Integer.MAX_VALUE) {
+			for (MudForgeMapEntity e : mudForge.inRoom((int) lastRoomNum)) {
+				if (e.getName() == null || e.getName().isBlank()) continue;
+				String type = e.isPlayer() ? "player" : "mobile";
+				StringBuilder name = new StringBuilder(e.getName());
+				if (e.getLevel() > 0) name.append(" [").append(e.getLevel()).append("]");
+				if (e.getRank() >= 2) name.append(" \u2620");       // boss
+				else if (e.getRank() == 1) name.append(" \u2605");  // miniboss
+				if (e.isShop()) name.append(" \u2696");
+				// No actions available from this source
+				items.add(new EntityItem("mf#" + e.getId(), name.toString(), null, type, null, List.of()));
+			}
 		}
 		return new EntityListEvent(EntityListScope.ROOM, items);
 	}

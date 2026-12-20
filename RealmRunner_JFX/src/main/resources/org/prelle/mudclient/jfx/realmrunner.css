@@ -99,7 +99,7 @@
 
 .entity-card:hover,
 .room-entity-card:hover {
-    -fx-background-color: -color-bg-subtle-hover;
+    -fx-background-color: -color-neutral-subtle;
 }
 
 .entity-icon-box,
@@ -451,6 +451,10 @@
     -fx-background-color: -color-success-emphasis;
     -fx-text-fill: -color-fg-on-accent;
 }
+.feature-badge.muddown-badge {
+    -fx-background-color: -color-accent-emphasis;
+    -fx-text-fill: -color-fg-on-accent;
+}
 .gmcp-supported {
     -fx-text-fill: -color-success-fg;
     -fx-font-weight: bold;
@@ -531,3 +535,27 @@
 .terminal-card .channel-tabs > .tab-header-area .tab:selected .tab-label {
     -fx-text-fill: -color-fg-default;
 }
+
+/* MSSP metadata badges and links on world cards */
+.mssp-meta-row {
+    -fx-padding: 4 0 0 0;
+}
+.mssp-badge {
+    -fx-background-color: -color-bg-inset;
+    -fx-text-fill: -color-fg-muted;
+    -fx-background-radius: 4;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4;
+    -fx-padding: 1 6 1 6;
+    -fx-font-size: 11px;
+}
+.mssp-link {
+    -fx-padding: 1 6 1 6;
+    -fx-font-size: 11px;
+    -fx-cursor: hand;
+}
+.rescan-status {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 11px;
+}
+

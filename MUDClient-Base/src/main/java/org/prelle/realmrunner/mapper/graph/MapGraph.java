@@ -331,6 +331,7 @@ public class MapGraph {
         if (keep.getName() == null) keep.setName(drop.getName());
         if (keep.getZone() == null) keep.setZone(drop.getZone());
         if (keep.getTerrain() == null) keep.setTerrain(drop.getTerrain());
+        if (keep.getIndoors() == null) keep.setIndoors(drop.getIndoors());
         if (keep.getCoord() == null && drop.getCoord() != null) moveRoom(keep, drop.getCoord());
         if (drop.isVisited()) keep.setVisited(true);
         // Exits

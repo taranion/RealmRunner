@@ -373,8 +373,8 @@ public class GMCPClientTest implements TelnetConstants {
 		assertEquals(20, room.getCoord().getY());
 		assertEquals(0, room.getCoord().getCont());
 		assertNotNull(room.getExits());
-		assertEquals(35305, room.getExits().get("e"));
-		assertEquals(35303, room.getExits().get("w"));
+		assertEquals(35305L, room.getExits().get("e"));
+		assertEquals(35303L, room.getExits().get("w"));
 		assertNotNull(room.getDetails());
 		assertTrue(room.getDetails().isEmpty());
 

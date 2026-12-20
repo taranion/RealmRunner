@@ -21,6 +21,7 @@
     	<Logger name="telnet.lvl1.in" level="WARN"/>
         <Logger name="telnet.lvl1.out" level="DEBUG"/>
      	<Logger name="org.prelle.ansi" level="INFO"/>
+        <Logger name="org.prelle.mudansi" level="INFO"/>
         <Logger name="org.prelle.mxp" level="INFO"/>
     	<Logger name="mud.world" level="INFO"/>
     	<Logger name="telnet.lvl3" level="DEBUG"/>

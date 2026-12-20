@@ -1926,8 +1926,7 @@ public class ConstraintGraphLayout {
     }
 
     private static boolean isInside(RoomNode room) {
-        String terrain = room.getTerrain();
-        return terrain != null && terrain.equalsIgnoreCase("Inside");
+        return room != null && room.isIndoors();
     }
 
     //-------------------------------------------------------------------

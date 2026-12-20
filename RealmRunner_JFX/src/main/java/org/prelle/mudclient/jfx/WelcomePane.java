@@ -8,6 +8,7 @@ import org.prelle.mudclient.jfx.welcome.AllWorldsWindow;
 import org.prelle.mudclient.jfx.welcome.KnownWorld;
 import org.prelle.mudclient.jfx.welcome.MudFinderPane;
 import org.prelle.mudclient.jfx.welcome.WorldIcons;
+import org.prelle.mudclient.jfx.welcome.WorldMetadataUI;
 import org.prelle.realmrunner.directory.MudListing;
 import org.prelle.realmrunner.network.Config;
 import org.prelle.realmrunner.network.MainConfig;
@@ -25,6 +26,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseButton;
@@ -53,10 +55,16 @@ public class WelcomePane extends ScrollPane {
 	private final static double HERO_PICTURE = 168;
 
 	private final BiConsumer<String,Config> onWorldSelected;
+	private Runnable onRescan;
 	private final StackPane heroSlot = new StackPane();
 	private final GridPane tileGrid = new GridPane(14, 14);
+	private final Button btnRescan = new Button();
+	private final Label lbScanStatus = new Label();
 	private final Button btnAllWorlds = new Button();
 	private List<KnownWorld> worlds = List.of();
+	private AllWorldsWindow openAllWorlds;
+	private boolean scanning;
+	private String lastScanStatus;
 
 	private ComboBox<SessionProtocol> cbProto;
 	private TextField tfHost;
@@ -80,6 +88,31 @@ public class WelcomePane extends ScrollPane {
 	}
 
 	//-------------------------------------------------------------------
+	/**
+	 * Register the action invoked when the user clicks "Rescan" to probe
+	 * servers without MSSP data in the background.
+	 */
+	public void setOnRescan(Runnable onRescan) {
+		this.onRescan = onRescan;
+		btnRescan.setVisible(onRescan != null && !worlds.isEmpty());
+		btnRescan.setManaged(onRescan != null && !worlds.isEmpty());
+	}
+
+	//-------------------------------------------------------------------
+	public void setScanState(boolean running, String statusText) {
+		this.scanning = running;
+		this.lastScanStatus = statusText;
+		btnRescan.setDisable(running);
+		boolean show = statusText != null && !statusText.isBlank();
+		lbScanStatus.setText(show ? statusText : "");
+		lbScanStatus.setVisible(show);
+		lbScanStatus.setManaged(show);
+		if (openAllWorlds != null) {
+			openAllWorlds.setScanState(running, statusText);
+		}
+	}
+
+	//-------------------------------------------------------------------
 	private static Label sectionTitle(String key) {
 		Label lb = new Label(Localization.getString(key));
 		lb.getStyleClass().add(Styles.TITLE_3);
@@ -88,11 +121,23 @@ public class WelcomePane extends ScrollPane {
 
 	//-------------------------------------------------------------------
 	private Node createContinueSection() {
+		btnRescan.setText(Localization.getString("button.rescan"));
+		btnRescan.getStyleClass().addAll(Styles.FLAT, Styles.SMALL);
+		btnRescan.setTooltip(new Tooltip(Localization.getString("rescan.tooltip")));
+		btnRescan.setVisible(false);
+		btnRescan.setManaged(false);
+		btnRescan.setOnAction(_ -> {
+			if (onRescan != null) onRescan.run();
+		});
+		lbScanStatus.getStyleClass().add("rescan-status");
+		lbScanStatus.setVisible(false);
+		lbScanStatus.setManaged(false);
+
 		btnAllWorlds.getStyleClass().addAll(Styles.FLAT, Styles.SMALL);
 		btnAllWorlds.setOnAction(_ -> openAllWorlds());
 		Region spacer = new Region();
 		HBox.setHgrow(spacer, Priority.ALWAYS);
-		HBox header = new HBox(10, sectionTitle("heading.recent"), spacer, btnAllWorlds);
+		HBox header = new HBox(10, sectionTitle("heading.recent"), lbScanStatus, spacer, btnRescan, btnAllWorlds);
 		header.setAlignment(Pos.BOTTOM_LEFT);
 
 		HBox.setHgrow(heroSlot, Priority.ALWAYS);
@@ -220,13 +265,24 @@ public class WelcomePane extends ScrollPane {
 		tileGrid.setVisible(worlds.size()>1);
 		tileGrid.setManaged(worlds.size()>1);
 
+		btnRescan.setVisible(onRescan != null && !worlds.isEmpty());
+		btnRescan.setManaged(onRescan != null && !worlds.isEmpty());
 		btnAllWorlds.setText(String.format(Localization.getString("button.allworlds"), worlds.size()));
 		btnAllWorlds.setVisible(!worlds.isEmpty());
+		if (openAllWorlds != null) {
+			openAllWorlds.updateWorlds(worlds);
+		}
 	}
 
 	//-------------------------------------------------------------------
 	private void openAllWorlds() {
-		new AllWorldsWindow(getScene()!=null ? getScene().getWindow() : null, worlds, this::play).show();
+		AllWorldsWindow win = new AllWorldsWindow(getScene()!=null ? getScene().getWindow() : null, worlds, this::play, onRescan);
+		win.setScanState(scanning, lastScanStatus);
+		win.setOnHidden(_ -> {
+			if (openAllWorlds == win) openAllWorlds = null;
+		});
+		openAllWorlds = win;
+		win.show();
 	}
 
 	//-------------------------------------------------------------------
@@ -251,7 +307,7 @@ public class WelcomePane extends ScrollPane {
 
 	//-------------------------------------------------------------------
 	private Node createHero(KnownWorld w) {
-		// Picture: banner if present, otherwise the icon, otherwise a large monogram
+		// Picture: banner if present, otherwise the icon, otherwise a genre emblem or monogram
 		Node picture;
 		Image banner = WorldIcons.loadBanner(w.name());
 		Image icon = banner!=null ? banner : WorldIcons.loadIcon(w.name());
@@ -269,7 +325,7 @@ public class WelcomePane extends ScrollPane {
 			iv.setClip(clip);
 			picture = iv;
 		} else {
-			picture = WorldIcons.monogram(w.name(), HERO_PICTURE*0.62);
+			picture = WorldIcons.fallback(w.name(), w.genre(), HERO_PICTURE*0.62);
 		}
 		StackPane pictureBox = new StackPane(picture);
 		pictureBox.getStyleClass().add("hero-picture");
@@ -292,7 +348,10 @@ public class WelcomePane extends ScrollPane {
 
 		Region grow = new Region();
 		VBox.setVgrow(grow, Priority.ALWAYS);
-		VBox text = new VBox(4, lbKicker, lbName, lbAddr, lbPlayed, grow, btnPlay);
+		VBox text = new VBox(4, lbKicker, lbName, lbAddr, lbPlayed);
+		Node meta = WorldMetadataUI.createBadgesAndLinks(w);
+		if (meta != null) text.getChildren().add(meta);
+		text.getChildren().addAll(grow, btnPlay);
 		HBox.setHgrow(text, Priority.ALWAYS);
 
 		HBox hero = new HBox(22, pictureBox, text);
@@ -323,8 +382,10 @@ public class WelcomePane extends ScrollPane {
 		Label lbPlayed = new Label(w.lastPlayedText());
 		lbPlayed.getStyleClass().addAll("tile-meta", "tile-played");
 		VBox text = new VBox(1, lbName, lbAddr, lbPlayed);
+		Node badges = WorldMetadataUI.createBadges(w);
+		if (badges != null) text.getChildren().add(badges);
 		text.setMinWidth(0);
-		HBox tile = new HBox(12, WorldIcons.slot(w.name(), TILE_ICON), text);
+		HBox tile = new HBox(12, WorldIcons.slot(w.name(), w.mssp(), TILE_ICON), text);
 		tile.setAlignment(Pos.CENTER_LEFT);
 		tile.getStyleClass().addAll("rr-card", "rr-tile");
 		tile.setPrefWidth(270);

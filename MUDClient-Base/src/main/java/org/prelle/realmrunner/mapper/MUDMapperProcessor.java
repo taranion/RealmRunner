@@ -17,6 +17,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
 import java.net.URI;
@@ -26,9 +28,19 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.HexFormat;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
@@ -84,6 +96,9 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     private final Set<String> subscribedMSDPVariables = new HashSet<>();
     private final Set<String> loadedMapUrls = Collections.synchronizedSet(new HashSet<>());
     private final Set<String> pendingMapUrls = Collections.synchronizedSet(new HashSet<>());
+    /** MMP URLs that did not deliver a usable map - not retried in this session */
+    private final Set<String> failedMapUrls = Collections.synchronizedSet(new HashSet<>());
+    private static final String MMP_CACHE_DIR = "mmp";
     private final HttpClient httpClient = HttpClient.newBuilder()
             .sslContext(createTrustAllSSLContext())
             .sslParameters(createTrustAllSSLParameters())
@@ -273,7 +288,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
 
         Map<String, String> rawExits = new LinkedHashMap<>();
         if (roomInfo.getExits() != null) {
-            for (Map.Entry<String, Integer> entry : roomInfo.getExits().entrySet()) {
+            for (Map.Entry<String, Long> entry : roomInfo.getExits().entrySet()) {
                 String key = entry.getKey();
                 String target = null;
                 if (roomInfo.getIdexits() != null) {
@@ -282,7 +297,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
                         target = idExit.trim();
                     }
                 }
-                if (target == null && entry.getValue() != null && entry.getValue() != 0) {
+                if (target == null && entry.getValue() != null && entry.getValue() != 0L) {
                     target = String.valueOf(entry.getValue());
                 }
                 if (target != null) {
@@ -431,6 +446,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         subscribedMSDPVariables.clear();
         loadedMapUrls.clear();
         pendingMapUrls.clear();
+        failedMapUrls.clear();
     }
 
     //-------------------------------------------------------------------
@@ -550,9 +566,9 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         }
 
         // If no VNUM was sent (e.g. only ROOM_EXITS updated after a door opened), enrich lastRoomId
-        if ((info.getNum() == 0 && info.getId() == null) && lastRoomId != null) {
+        if ((info.getNum() == 0L && info.getId() == null) && lastRoomId != null) {
             try {
-                info.setNum(Integer.parseInt(lastRoomId));
+                info.setNum(Long.parseLong(lastRoomId));
             } catch (NumberFormatException e) {
                 info.setId(lastRoomId);
             }
@@ -699,9 +715,9 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             if (dir != null && dir != Direction.OTHER) {
                 Object val = entry.getValue();
                 if (val != null && !(val instanceof Map) && !(val instanceof List) && !val.toString().isBlank()) {
-                    int targetVnum = 0;
+                    long targetVnum = 0L;
                     try {
-                        targetVnum = Integer.parseInt(val.toString().trim());
+                        targetVnum = Long.parseLong(val.toString().trim());
                     } catch (NumberFormatException e) {
                         // Not a room number, but e.g. a door state ("O" = open, "C" = closed):
                         // the exit exists, its target is unknown
@@ -729,7 +745,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     }
 
     //-------------------------------------------------------------------
-    private void parseExits(Object exitsObj, Map<String, Integer> targetMap) {
+    private void parseExits(Object exitsObj, Map<String, Long> targetMap) {
         if (exitsObj instanceof Map<?, ?> map) {
             // Table: direction -> target. The target may be a room number, a door state
             // ("O"/"C" - target unknown) or a nested table like { VNUM: 3007, DOOR: "closed" }
@@ -756,14 +772,14 @@ public class MUDMapperProcessor implements MUDEventProcessor {
 
     //-------------------------------------------------------------------
     /** @return Room number, or 0 if the value is not numeric (e.g. a door state) */
-    private static int parseVnum(Object val) {
+    private static long parseVnum(Object val) {
         if (val == null) {
-            return 0;
+            return 0L;
         }
         try {
-            return Integer.parseInt(val.toString().trim());
+            return Long.parseLong(val.toString().trim());
         } catch (NumberFormatException e) {
-            return 0;
+            return 0L;
         }
     }
 
@@ -779,7 +795,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     }
 
     //-------------------------------------------------------------------
-    private void parseExitString(String str, Map<String, Integer> targetMap) {
+    private void parseExitString(String str, Map<String, Long> targetMap) {
         // Formats: "north=3007 east=3011 south=3014 west=3001" or "n=3007, e=3011" or "north, east, south"
         String[] tokens = str.split("[,\\s]+");
         for (String token : tokens) {
@@ -788,15 +804,15 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             if (token.contains("=")) {
                 String[] parts = token.split("=", 2);
                 String dirName = parts[0].trim();
-                int targetVnum = 0;
+                long targetVnum = 0L;
                 try {
-                    targetVnum = Integer.parseInt(parts[1].trim());
+                    targetVnum = Long.parseLong(parts[1].trim());
                 } catch (NumberFormatException ignored) {}
                 targetMap.put(dirName, targetVnum);
             } else {
                 Direction d = Direction.parse(token);
                 if (d != null && d != Direction.OTHER) {
-                    targetMap.put(token, 0);
+                    targetMap.put(token, 0L);
                 }
             }
         }
@@ -808,7 +824,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         String name;
         String zone;
         String terrain;
-        Map<String, Integer> exits = new HashMap<>();
+        Map<String, Long> exits = new HashMap<>();
         boolean dirty = false;
 
         void clear() {
@@ -829,7 +845,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             RoomInfo info = new RoomInfo();
             if (vnum != null) {
                 try {
-                    info.setNum(Integer.parseInt(vnum));
+                    info.setNum(Long.parseLong(vnum));
                 } catch (NumberFormatException e) {
                     info.setId(vnum);
                 }
@@ -858,6 +874,10 @@ public class MUDMapperProcessor implements MUDEventProcessor {
             return upd;
         } else if (cmd instanceof RoomMap roomMap) {
             return handleRoomMap(roomMap);
+        } else if (cmd instanceof org.prelle.mud4j.gmcp.Client.Map clientMap) {
+            // IRE: URL of the MMP map of the whole world
+            loadMmpMapAsync(clientMap.getUrl(), worldMap.getCurrentZoneId());
+            return null;
         } else if (cmd instanceof org.prelle.mud4j.gmcp.mudforge.MudForgeMapView view) {
             return handleMudForge(mudForgeEntities.apply(view), view.getDoors(), view.getKinds());
         } else if (cmd instanceof org.prelle.mud4j.gmcp.mudforge.MudForgeMapUpdate upd) {
@@ -963,7 +983,7 @@ public class MUDMapperProcessor implements MUDEventProcessor {
         boolean zoneChanged = (lastZoneId != null && !lastZoneId.equals(newZoneId));
         this.lastZoneId = newZoneId;
         markZoneDirty(activeGraph);
-        if (zoneChanged) {
+        if (zoneChanged || worldMap.consumeAreaZonesDirty()) {
             worldMetaDirty = true;
             scheduleQuickSave();
         }
@@ -981,92 +1001,181 @@ public class MUDMapperProcessor implements MUDEventProcessor {
     }
 
     //-------------------------------------------------------------------
-    private void loadMmpMapAsync(String mapUrl, String defaultZoneId) {
+    /**
+     * Normalizes the {@code map} attribute of a {@code Room.Info} packet into a
+     * loadable URL or path. IRE games send {@code "<url> <x> <y>"} - a URL without
+     * scheme followed by the room's coordinates on that map. The coordinates are
+     * stripped and a missing scheme is completed with {@code https://}.
+     *
+     * @return the normalized URL, or {@code null} if nothing usable remains
+     */
+    static String normalizeMmpUrl(String mapUrl) {
         if (mapUrl == null || mapUrl.isBlank()) {
+            return null;
+        }
+        String url = mapUrl.trim().split("\\s+", 2)[0];
+        if (url.startsWith("//")) {
+            return "https:" + url;
+        }
+        if (url.startsWith("/") || url.matches("(?i)^[a-z][a-z0-9+.-]*:.*")) {
+            return url;
+        }
+        return "https://" + url;
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Load an MMP map in the background and merge it into the world map. Every
+     * URL is tried only once per session - IRE's Room.Info "map" field, for
+     * example, points to a web page instead of an MMP document. Downloads are
+     * cached in the maps directory and revalidated with If-Modified-Since.
+     */
+    private void loadMmpMapAsync(String mapUrl, String defaultZoneId) {
+        String cleanUrl = normalizeMmpUrl(mapUrl);
+        if (cleanUrl == null) {
             return;
         }
-        String cleanUrl = mapUrl.trim();
-        if (loadedMapUrls.contains(cleanUrl) || !pendingMapUrls.add(cleanUrl)) {
+        if (loadedMapUrls.contains(cleanUrl) || failedMapUrls.contains(cleanUrl) || !pendingMapUrls.add(cleanUrl)) {
             return;
         }
 
         logger.log(Level.INFO, "Initiating asynchronous MMP download from: {0}", cleanUrl);
 
+        URI uri;
         try {
-            URI uri = URI.create(cleanUrl);
-            if ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme())) {
-                HttpRequest request = HttpRequest.newBuilder(uri)
-                        .GET()
-                        .timeout(Duration.ofSeconds(15))
-                        .header("User-Agent", "RealmRunner/0.0.1")
-                        .build();
+            uri = URI.create(cleanUrl);
+        } catch (IllegalArgumentException e) {
+            mmpFailed(cleanUrl, "invalid URL: " + e.getMessage());
+            return;
+        }
 
-                httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-                        .thenAccept(response -> {
-                            if (response.statusCode() == 200) {
-                                try {
-                                    MUDMappingProtocol mmp = MMPMapAdapter.read(response.body());
-                                    MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
-                                    markZoneDirty(graph);
-                                    scheduleQuickSave();
-                                    loadedMapUrls.add(cleanUrl);
-                                    pendingMapUrls.remove(cleanUrl);
-                                    logger.log(Level.INFO, "Successfully loaded MMP map from {0} ({1} rooms in zone {2})",
-                                            cleanUrl, mmp.getRooms() != null ? mmp.getRooms().size() : 0, graph != null ? graph.getZoneId() : defaultZoneId);
-                                    if (pipeline != null && graph != null) {
-                                        logger.log(Level.INFO, "Dispatching MapUpdateEvent downstream for zone {0} ({1} rooms, currentRoom={2})",
-                                                graph.getZoneId(), graph.size(), graph.getCurrentRoom() != null ? graph.getCurrentRoom().getId() : "null");
-                                        pipeline.receiveFromRemote(this, new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null));
-                                    } else {
-                                        logger.log(Level.WARNING, "Cannot dispatch MapUpdateEvent: pipeline={0}, graph={1}", pipeline, graph);
-                                    }
-                                } catch (Exception e) {
-                                    pendingMapUrls.remove(cleanUrl);
-                                    logger.log(Level.WARNING, "Failed to parse MMP XML from " + cleanUrl, e);
-                                }
-                            } else {
-                                pendingMapUrls.remove(cleanUrl);
-                                logger.log(Level.WARNING, "Failed to download MMP from {0}: HTTP {1}", cleanUrl, response.statusCode());
-                            }
-                        })
-                        .exceptionally(ex -> {
-                            pendingMapUrls.remove(cleanUrl);
-                            logger.log(Level.WARNING, "Error downloading MMP from " + cleanUrl, ex);
-                            return null;
-                        });
-            } else if ("file".equalsIgnoreCase(uri.getScheme()) || cleanUrl.startsWith("/")) {
-                try {
-                    Path path = "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : Path.of(cleanUrl);
-                    if (Files.exists(path)) {
-                        try (InputStream in = Files.newInputStream(path)) {
-                            MUDMappingProtocol mmp = MMPMapAdapter.read(in);
-                            MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
-                            markZoneDirty(graph);
-                            scheduleQuickSave();
-                            loadedMapUrls.add(cleanUrl);
-                            pendingMapUrls.remove(cleanUrl);
-                            logger.log(Level.INFO, "Loaded local MMP map from {0} ({1} rooms)", cleanUrl, mmp.getRooms() != null ? mmp.getRooms().size() : 0);
-                            if (pipeline != null && graph != null) {
-                                logger.log(Level.INFO, "Dispatching MapUpdateEvent downstream for local MMP zone {0} ({1} rooms, currentRoom={2})",
-                                        graph.getZoneId(), graph.size(), graph.getCurrentRoom() != null ? graph.getCurrentRoom().getId() : "null");
-                                pipeline.receiveFromRemote(this, new MapUpdateEvent(worldMap, graph, graph.getCurrentRoom(), false, null));
-                            }
-                        }
-                    } else {
-                        pendingMapUrls.remove(cleanUrl);
-                        logger.log(Level.WARNING, "MMP file not found: {0}", path);
-                    }
-                } catch (Exception e) {
-                    pendingMapUrls.remove(cleanUrl);
-                    logger.log(Level.WARNING, "Error reading local MMP file " + cleanUrl, e);
+        String scheme = uri.getScheme();
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+            Path cacheFile = mmpCacheFile(cleanUrl);
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+                    .GET()
+                    .timeout(Duration.ofSeconds(60))
+                    .header("User-Agent", "RealmRunner/0.0.1");
+            try {
+                if (cacheFile != null && Files.exists(cacheFile)) {
+                    builder.header("If-Modified-Since", DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                            Files.getLastModifiedTime(cacheFile).toInstant().atZone(ZoneOffset.UTC)));
                 }
-            } else {
-                pendingMapUrls.remove(cleanUrl);
-                logger.log(Level.WARNING, "Unsupported MMP URL scheme: {0}", cleanUrl);
+            } catch (IOException e) {
+                logger.log(Level.DEBUG, "Cannot read MMP cache timestamp of {0}: {1}", cacheFile, e.getMessage());
             }
-        } catch (Exception e) {
-            pendingMapUrls.remove(cleanUrl);
-            logger.log(Level.WARNING, "Invalid MMP URL: " + cleanUrl, e);
+
+            httpClient.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+                    .thenAccept(response -> {
+                        try {
+                            if (response.statusCode() == 304 && cacheFile != null && Files.exists(cacheFile)) {
+                                logger.log(Level.INFO, "MMP map {0} unchanged - using cached copy", cleanUrl);
+                                try (InputStream in = Files.newInputStream(cacheFile)) {
+                                    applyMmp(cleanUrl, MMPMapAdapter.read(in), defaultZoneId);
+                                }
+                            } else if (response.statusCode() == 200) {
+                                byte[] data = response.body();
+                                // Parse first, so only valid maps end up in the cache
+                                MUDMappingProtocol mmp = MMPMapAdapter.read(new ByteArrayInputStream(data));
+                                storeMmpCache(cacheFile, data, response.headers().firstValue("Last-Modified").orElse(null));
+                                applyMmp(cleanUrl, mmp, defaultZoneId);
+                            } else {
+                                mmpFailed(cleanUrl, "HTTP " + response.statusCode());
+                            }
+                        } catch (Exception e) {
+                            mmpFailed(cleanUrl, e.getMessage());
+                        }
+                    })
+                    .exceptionally(ex -> {
+                        mmpFailed(cleanUrl, String.valueOf(ex.getMessage()));
+                        return null;
+                    });
+        } else if ("file".equalsIgnoreCase(scheme) || cleanUrl.startsWith("/")) {
+            try {
+                Path path = "file".equalsIgnoreCase(scheme) ? Path.of(uri) : Path.of(cleanUrl);
+                if (!Files.exists(path)) {
+                    mmpFailed(cleanUrl, "file not found");
+                    return;
+                }
+                try (InputStream in = Files.newInputStream(path)) {
+                    applyMmp(cleanUrl, MMPMapAdapter.read(in), defaultZoneId);
+                }
+            } catch (Exception e) {
+                mmpFailed(cleanUrl, e.getMessage());
+            }
+        } else {
+            mmpFailed(cleanUrl, "unsupported URL scheme");
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private void applyMmp(String url, MUDMappingProtocol mmp, String defaultZoneId) {
+        MapGraph graph = MMPMapAdapter.merge(worldMap, mmp, defaultZoneId);
+        loadedMapUrls.add(url);
+        pendingMapUrls.remove(url);
+        worldMap.consumeAreaZonesDirty();
+        worldMetaDirty = true; // area zones and terrain colors
+        markZoneDirty(graph);
+        scheduleQuickSave();
+        logger.log(Level.INFO, "Loaded MMP map from {0} ({1} rooms, {2} zones)",
+                url, mmp.getRooms() != null ? mmp.getRooms().size() : 0, worldMap.getZoneCount());
+
+        // Show the zone the player is in - not just the first area of the map
+        MapGraph shown = (worldMap.getCurrentZoneId() != null) ? worldMap.getCurrentZoneGraph() : null;
+        if (shown == null || shown.isEmpty()) {
+            shown = graph;
+        }
+        if (pipeline != null && shown != null) {
+            logger.log(Level.INFO, "Dispatching MapUpdateEvent downstream for zone {0} ({1} rooms, currentRoom={2})",
+                    shown.getZoneId(), shown.size(), shown.getCurrentRoom() != null ? shown.getCurrentRoom().getId() : "null");
+            pipeline.receiveFromRemote(this, new MapUpdateEvent(worldMap, shown, shown.getCurrentRoom(), false, null));
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private void mmpFailed(String url, String reason) {
+        pendingMapUrls.remove(url);
+        failedMapUrls.add(url);
+        logger.log(Level.WARNING, "No MMP map from {0} ({1}) - not retrying in this session", url, reason);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * @return cache file for a downloaded MMP map, or {@code null} without persistence
+     */
+    private Path mmpCacheFile(String url) {
+        Path dir = this.mapsDir;
+        if (dir == null) {
+            return null;
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(url.getBytes(StandardCharsets.UTF_8));
+            return dir.resolve(MMP_CACHE_DIR).resolve(HexFormat.of().formatHex(digest, 0, 8) + ".xml");
+        } catch (NoSuchAlgorithmException e) {
+            return null;
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private void storeMmpCache(Path cacheFile, byte[] data, String lastModified) {
+        if (cacheFile == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(cacheFile.getParent());
+            Path tmp = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp");
+            Files.write(tmp, data);
+            Files.move(tmp, cacheFile, StandardCopyOption.REPLACE_EXISTING);
+            if (lastModified != null) {
+                try {
+                    Instant time = ZonedDateTime.parse(lastModified, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                    Files.setLastModifiedTime(cacheFile, FileTime.from(time));
+                } catch (DateTimeParseException e) {
+                    logger.log(Level.DEBUG, "Unparseable Last-Modified header: {0}", lastModified);
+                }
+            }
+        } catch (IOException e) {
+            logger.log(Level.WARNING, "Failed to cache MMP map in {0}: {1}", cacheFile, e.getMessage());
         }
     }
 

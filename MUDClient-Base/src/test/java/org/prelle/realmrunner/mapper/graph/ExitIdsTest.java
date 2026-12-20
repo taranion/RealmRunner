@@ -117,4 +117,23 @@ public class ExitIdsTest {
 		assertSame(byPath, graph.getRoomAt(new Coord3D(1, 0, 0)));
 		assertEquals("/x/room42", other.getExit(Direction.EAST).getToRoomId());
 	}
+
+	@Test
+	public void testUnsigned32BitNumWithTextIdMerges() {
+		Gson gson = new Gson();
+		WorldMap world = new WorldMap();
+		String start = "{\"num\":1977135019,\"id\":\"f01.hollowmere_green\",\"name\":\"Hollowmere Green\",\"area\":\"Tier 1, floor 1\","
+				+ "\"idexits\":{\"e\":\"3597191449\"},\"exits\":{\"e\":3597191449}}";
+		String east = "{\"num\":3597191449,\"id\":\"f01.east_square\",\"name\":\"East Square\",\"area\":\"Tier 1, floor 1\","
+				+ "\"idexits\":{\"w\":\"1977135019\"},\"exits\":{\"w\":1977135019}}";
+		RoomInfoAdapter.merge(world, gson.fromJson(start, RoomInfo.class));
+		MapGraph graph = RoomInfoAdapter.merge(world, gson.fromJson(east, RoomInfo.class), Direction.EAST);
+		assertEquals(2, graph.size());
+		RoomNode eastNode = graph.getCurrentRoom();
+		assertEquals("East Square", eastNode.getName());
+		assertSame(eastNode, graph.getRoom("f01.east_square"));
+		assertSame(eastNode, graph.getRoom("3597191449"));
+		assertSame(graph.getRoom("f01.hollowmere_green"), graph.getRoom("1977135019"));
+		assertSame(eastNode, graph.getRoom(graph.getRoom("f01.hollowmere_green").getExit(Direction.EAST).getToRoomId()));
+	}
 }

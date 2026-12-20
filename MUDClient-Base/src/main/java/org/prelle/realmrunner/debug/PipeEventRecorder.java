@@ -8,7 +8,9 @@ import java.util.Objects;
 import java.util.function.Predicate;
 
 import org.prelle.ansi.C0Fragment;
+import org.prelle.ansi.C1Code;
 import org.prelle.ansi.PrintableFragment;
+import org.prelle.ansi.StringMessageFragment;
 import org.prelle.ansi.commands.SelectGraphicRendition;
 import org.prelle.mudevents.MUDEventProcessor;
 import org.prelle.mudevents.PipeEvent;
@@ -64,13 +66,19 @@ public class PipeEventRecorder implements MUDEventProcessor {
 	//-------------------------------------------------------------------
 	/**
 	 * @return TRUE for events that only carry normal text: printable text,
-	 *    control characters like line breaks and color/style changes
+	 *    control characters like line breaks, color/style changes and OSC 8 hyperlinks
 	 */
 	public static boolean isTextEvent(PipeEvent event) {
-		return event instanceof ANSIEvent ansi
-				&& (ansi.getFragment() instanceof PrintableFragment
-						|| ansi.getFragment() instanceof C0Fragment
-						|| ansi.getFragment() instanceof SelectGraphicRendition);
+		if (!(event instanceof ANSIEvent ansi)) {
+			return false;
+		}
+		return ansi.getFragment() instanceof PrintableFragment
+				|| ansi.getFragment() instanceof C0Fragment
+				|| ansi.getFragment() instanceof SelectGraphicRendition
+				|| (ansi.getFragment() instanceof StringMessageFragment smf
+						&& smf.getCode() == C1Code.OSC
+						&& smf.getData() != null
+						&& smf.getData().startsWith("8;"));
 	}
 
 	//-------------------------------------------------------------------

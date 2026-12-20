@@ -11,23 +11,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.OptionalInt;
 
+import org.prelle.realmrunner.mssp.MSSPInfo;
 import org.prelle.realmrunner.network.Config;
 import org.prelle.realmrunner.network.MainConfig;
 import org.prelle.realmrunner.network.PlayHistory;
 import org.prelle.realmrunner.network.PlayHistory.PlayedWorld;
 import org.prelle.realmrunner.network.SessionProtocol;
+import org.prelle.realmrunner.network.WebsocketMUDConnection;
 
 /**
  * A world the user knows: configured in the main configuration and/or
  * played before.
  *
- * @param name        Name of the world
- * @param config      How to connect
- * @param lastPlayed  When it was played last - NULL if never
- * @param timesPlayed How often it was played
+ * @param name                 Name of the world
+ * @param config               How to connect
+ * @param lastPlayed           When it was played last - NULL if never
+ * @param timesPlayed          How often it was played
+ * @param mssp                 Last received MSSP metadata - NULL if not yet known
+ * @param msspUpdatedAt        When MSSP metadata was last received - NULL if never
+ * @param websocketSubprotocol Negotiated or configured WebSocket subprotocol - NULL if unknown
  */
-public record KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed) {
+public record KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed,
+		MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+
+	//-------------------------------------------------------------------
+	/**
+	 * Backwards-compatible constructor without explicit WebSocket subprotocol.
+	 */
+	public KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed,
+			MSSPInfo mssp, Instant msspUpdatedAt) {
+		this(name, config, lastPlayed, timesPlayed, mssp, msspUpdatedAt,
+				config != null ? config.getWebsocketSubprotocol() : null);
+	}
 
 	//-------------------------------------------------------------------
 	/**
@@ -45,13 +62,58 @@ public record KnownWorld(String name, Config config, Instant lastPlayed, int tim
 				// A configured world keeps its full configuration (login etc.)
 				Config cfg = configured.remove(played.name());
 				if (cfg==null) cfg = played.toConfig();
-				result.add(new KnownWorld(played.name(), cfg, played.lastPlayed(), played.timesPlayed()));
+				String wsSub = (cfg.getWebsocketSubprotocol() != null && !cfg.getWebsocketSubprotocol().isBlank())
+						? cfg.getWebsocketSubprotocol()
+						: played.websocketSubprotocol();
+				result.add(new KnownWorld(played.name(), cfg, played.lastPlayed(), played.timesPlayed(),
+						played.mssp(), played.msspUpdatedAt(), wsSub));
 			}
 		}
 		for (Entry<String,Config> e : configured.entrySet()) {
-			result.add(new KnownWorld(e.getKey(), e.getValue(), null, 0));
+			result.add(new KnownWorld(e.getKey(), e.getValue(), null, 0, null, null,
+					e.getValue() != null ? e.getValue().getWebsocketSubprotocol() : null));
 		}
 		return result;
+	}
+
+	//-------------------------------------------------------------------
+	public boolean hasMSSP() {
+		return mssp != null && !mssp.isEmpty();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @return TRUE if this world is known to support MUDdown over WebSocket
+	 */
+	public boolean isMuddown() {
+		return WebsocketMUDConnection.SUBPROTOCOL_MUDDOWN.equalsIgnoreCase(websocketSubprotocol);
+	}
+
+	//-------------------------------------------------------------------
+	public String genre() {
+		if (mssp == null) return null;
+		String g = mssp.genre();
+		return (g != null && !"None".equalsIgnoreCase(g)) ? g : null;
+	}
+
+	//-------------------------------------------------------------------
+	public String language() {
+		return mssp != null ? mssp.language() : null;
+	}
+
+	//-------------------------------------------------------------------
+	public String website() {
+		return mssp != null ? mssp.website() : null;
+	}
+
+	//-------------------------------------------------------------------
+	public String discord() {
+		return mssp != null ? mssp.discord() : null;
+	}
+
+	//-------------------------------------------------------------------
+	public OptionalInt sslPort() {
+		return mssp != null ? mssp.sslPort() : OptionalInt.empty();
 	}
 
 	//-------------------------------------------------------------------

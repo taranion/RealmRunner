@@ -104,7 +104,7 @@ public class MUDLinkController implements TerminalLinkHandler {
 			return;
 		}
 		MUDLink link = MUDLink.parse(uri);
-		if (!link.isSupported()) {
+		if (!link.isSupported() || !link.hasMenu()) {
 			hoverCard.hide();
 			return;
 		}

@@ -65,4 +65,14 @@ public class PipeEventRecorderTest {
 		assertEquals(new Numbered(1), recorder.getEntries().get(0).event());
 	}
 
+	//-------------------------------------------------------------------
+	@Test
+	void osc8HyperlinksAreFilteredWithTextEvents() {
+		PipeEventRecorder recorder = new PipeEventRecorder();
+		recorder.onReceiveFromRemote(new ANSIEvent(new org.prelle.ansi.StringMessageFragment(org.prelle.ansi.C1Code.OSC, "8;;send:help%20look")));
+		recorder.onReceiveFromRemote(new ANSIEvent(new org.prelle.ansi.StringMessageFragment(org.prelle.ansi.C1Code.OSC, "8;;")));
+		recorder.onReceiveFromRemote(new ANSIEvent(new org.prelle.ansi.StringMessageFragment(org.prelle.ansi.C1Code.OSC, "2;Window Title")));
+		assertEquals(1, recorder.getEntries().size());
+	}
+
 }

@@ -358,6 +358,40 @@ public class TerrainPalette {
     }
 
     //-------------------------------------------------------------------
+    private static final String[] ANSI16 = {
+            "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#C0C0C0",
+            "#808080", "#FF0000", "#00FF00", "#FFFF00", "#0000FF", "#FF00FF", "#00FFFF", "#FFFFFF" };
+
+    /**
+     * Convert an xterm 256 color index (as used by MMP {@code color} attributes)
+     * into {@code #RRGGBB}.
+     *
+     * @return Hex color string, or {@code null} if the index is out of range
+     */
+    public static String ansi256ToHex(int index) {
+        if (index < 0 || index > 255) {
+            return null;
+        }
+        if (index < 16) {
+            return ANSI16[index];
+        }
+        int r, g, b;
+        if (index < 232) {
+            int i = index - 16;
+            r = cubeLevel(i / 36);
+            g = cubeLevel((i / 6) % 6);
+            b = cubeLevel(i % 6);
+        } else {
+            r = g = b = 8 + 10 * (index - 232);
+        }
+        return String.format("#%02X%02X%02X", r, g, b);
+    }
+
+    private static int cubeLevel(int v) {
+        return (v == 0) ? 0 : 55 + 40 * v;
+    }
+
+    //-------------------------------------------------------------------
     /**
      * Return the human-readable label defined by {@code mudstd.room.terrain}
      * for the given terrain id, if present.

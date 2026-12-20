@@ -22,6 +22,7 @@ public class Config extends AbstractConfig {
 	private String serverEncoding;
 	private Boolean doesNotSendCR;
 	private URI url;
+	private String websocketSubprotocol;
 
 	//-------------------------------------------------------------------
 	/**

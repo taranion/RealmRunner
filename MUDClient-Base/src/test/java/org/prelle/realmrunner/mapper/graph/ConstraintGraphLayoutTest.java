@@ -445,14 +445,14 @@ public class ConstraintGraphLayoutTest {
         bridge.setNum(3015);
         bridge.setName("On a Small Bridge");
         bridge.setArea("30");
-        bridge.setExits(java.util.Map.of("n", 3082));
+        bridge.setExits(java.util.Map.of("n", 3082L));
         RoomInfoAdapter.merge(worldMap, bridge);
 
         org.prelle.mud4j.gmcp.Room.RoomInfo river = new org.prelle.mud4j.gmcp.Room.RoomInfo();
         river.setNum(3082);
         river.setName("On a Small River");
         river.setArea("30");
-        river.setExits(java.util.Map.of("s", 3016));
+        river.setExits(java.util.Map.of("s", 3016L));
         RoomInfoAdapter.merge(worldMap, river);
 
         MapGraph graph = worldMap.getZoneGraph("30");

@@ -4,8 +4,10 @@ import java.nio.charset.StandardCharsets;
 
 import org.prelle.mud4j.gmcp.GMCPCommand;
 import org.prelle.mud4j.gmcp.GMCPCommandEvent;
+import org.prelle.muddown.MessageEnvelope;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.ansi.ANSIEvent;
+import org.prelle.realmrunner.network.MUDDownMessageEvent;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -42,6 +44,17 @@ public class PipeEventFormatter {
 		GMCPCommand gmcp = gmcpCommand(event);
 		if (gmcp != null) {
 			text = commandName(gmcp) + " " + payload(gmcp);
+		} else if (event instanceof MUDDownMessageEvent muddown && muddown.getMessage() != null) {
+			MessageEnvelope env = muddown.getMessage();
+			if (env.getMuddown() != null && !env.getMuddown().isBlank()) {
+				text = "MUDDown(" + env.getType() + ") " + env.getMuddown();
+			} else if (env.getCommand() != null && !env.getCommand().isBlank()) {
+				text = "MUDDown(" + env.getType() + ") " + env.getCommand();
+			} else if (env.getMeta() != null && !env.getMeta().isEmpty()) {
+				text = "MUDDown(" + env.getType() + ") meta=" + PRETTY.toJson(env.getMeta()).replace('\n', ' ');
+			} else {
+				text = String.valueOf(event);
+			}
 		} else {
 			text = String.valueOf(event);
 		}
@@ -51,7 +64,7 @@ public class PipeEventFormatter {
 	//-------------------------------------------------------------------
 	/**
 	 * @return Complete description of the event, over several lines.
-	 *    GMCP messages show their content as formatted JSON.
+	 *    GMCP and MUDdown messages show their structured metadata as formatted JSON.
 	 */
 	public static String details(PipeEvent event) {
 		StringBuilder buf = new StringBuilder();
@@ -60,6 +73,24 @@ public class PipeEventFormatter {
 		if (gmcp != null) {
 			buf.append(commandName(gmcp)).append('\n');
 			buf.append(prettyJson(payload(gmcp)));
+		} else if (event instanceof MUDDownMessageEvent muddown && muddown.getMessage() != null) {
+			MessageEnvelope env = muddown.getMessage();
+			buf.append("type: ").append(env.getType());
+			if (env.getId() != null) buf.append("  id: ").append(env.getId());
+			if (env.getTimestamp() != null) buf.append("  time: ").append(env.getTimestamp());
+			buf.append('\n');
+			if (env.getCommand() != null && !env.getCommand().isBlank()) {
+				buf.append("command: ").append(env.getCommand()).append('\n');
+				if (env.getArgs() != null && env.getArgs().length > 0) {
+					buf.append("args: ").append(PRETTY.toJson(env.getArgs())).append('\n');
+				}
+			}
+			if (env.getMeta() != null && !env.getMeta().isEmpty()) {
+				buf.append("\nmeta:\n").append(PRETTY.toJson(env.getMeta())).append('\n');
+			}
+			if (env.getMuddown() != null && !env.getMuddown().isEmpty()) {
+				buf.append("\nmuddown:\n").append(env.getMuddown());
+			}
 		} else if (event instanceof ANSIEvent ansi && ansi.getFragment() != null) {
 			buf.append(ansi.getFragment().getClass().getSimpleName()).append('\n');
 			buf.append(escape(String.valueOf(ansi.getFragment()))).append('\n');

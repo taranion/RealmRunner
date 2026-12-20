@@ -1,14 +1,17 @@
 package org.prelle.realmrunner.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.prelle.realmrunner.mssp.MSSPInfo;
 
 public class PlayHistoryTest {
 
@@ -42,5 +45,33 @@ public class PlayHistoryTest {
 		assertEquals(SessionProtocol.WEBSOCKET, c.getProtocol());
 		assertEquals(URI.create("wss://c.example/ws"), c.getUrl());
 		assertEquals(4000, reread.get("alpha").orElseThrow().toConfig().getPort());
+	}
+
+	@Test
+	public void persistsMSSPAndPreservesAcrossRecordPlay(@TempDir Path dir) {
+		Path file = dir.resolve(PlayHistory.FILE_NAME);
+		PlayHistory h = new PlayHistory(file);
+		MSSPInfo info = new MSSPInfo(Map.of(
+				"NAME", List.of("TestWorld"),
+				"GENRE", List.of("Fantasy"),
+				"PORT", List.of("23", "4000"),
+				"SSL", List.of("4443")));
+		Instant scannedAt = Instant.parse("2026-02-01T12:00:00Z");
+
+		// Scanned configured world that was never played yet
+		h.updateMSSP("unplayed", cfg("u.example", 4000), info, scannedAt);
+		assertNull(h.get("unplayed").orElseThrow().lastPlayed());
+		assertEquals(0, h.get("unplayed").orElseThrow().timesPlayed());
+
+		// Playing preserves previously stored MSSP info
+		h.recordPlay("unplayed", cfg("u.example", 4000), Instant.parse("2026-02-02T12:00:00Z"));
+
+		PlayHistory reread = new PlayHistory(file);
+		PlayHistory.PlayedWorld w = reread.get("unplayed").orElseThrow();
+		assertEquals(1, w.timesPlayed());
+		assertEquals(scannedAt, w.msspUpdatedAt());
+		assertEquals("Fantasy", w.mssp().genre());
+		assertEquals(List.of("23", "4000"), w.mssp().getAll("PORT"));
+		assertEquals(4443, w.mssp().sslPort().getAsInt());
 	}
 }
