@@ -316,7 +316,7 @@ public class MapView extends StackPane {
     //-------------------------------------------------------------------
     private void rebuildLayout() {
         MapGraph graph = mapGraph.get();
-        if (graph == null || graph.isEmpty()) return;
+        if (graph == null || graph.isEmpty() || graph.isServerLayout()) return;
         int z = currentZ.get();
         btnRebuild.setDisable(true);
         Thread worker = new Thread(() -> {
@@ -456,6 +456,11 @@ public class MapView extends StackPane {
             old.removeListener(graphListener);
         }
         mapGraph.set(graph);
+        boolean serverLayout = (graph != null && graph.isServerLayout());
+        btnRebuild.setDisable(graph == null || serverLayout);
+        btnRebuild.setTooltip(new Tooltip(serverLayout
+                ? "Layout provided by server (MMP / coordinates)"
+                : "Rebuild Floor Layout"));
         if (graph != null) {
             graph.addListener(graphListener);
             centerOnPlayer();
@@ -1066,21 +1071,43 @@ public class MapView extends StackPane {
             String rawName = room.getName();
             if (rawName != null && !rawName.isBlank()) {
                 gc.setFill(dark ? Color.web("#dcdfe4") : Color.web("#1f2328"));
-                gc.setFont(Font.font("SansSerif", Math.max(8.0, 9.0 * z)));
+                Font labelFont = Font.font("SansSerif", Math.max(8.0, 9.0 * z));
+                gc.setFont(labelFont);
                 gc.setTextAlign(TextAlignment.CENTER);
                 String label = rawName;
                 if (isExternalZone && room.getZone() != null) {
                     label = "[" + room.getZone() + "] " + label;
                 }
-                if (label.length() > 15) {
-                    label = label.substring(0, 13) + "…";
-                }
-                double maxLabelWidth = Math.max(18.0, getEffectiveGridStep() * z - 4.0 * z);
-                gc.fillText(label, rx, y + size + 10 * z, maxLabelWidth);
+                double maxLabelWidth = Math.max(size + 8.0 * z, BASE_GRID_STEP * z - 6.0 * z);
+                label = truncateToWidth(label, labelFont, maxLabelWidth);
+                gc.fillText(label, rx, y + size + 10 * z);
             }
         }
 
         gc.restore();
+    }
+
+    //-------------------------------------------------------------------
+    private final javafx.scene.text.Text labelMeasurer = new javafx.scene.text.Text();
+
+    private String truncateToWidth(String text, Font font, double maxWidth) {
+        if (text == null || text.isEmpty()) return "";
+        labelMeasurer.setFont(font);
+        labelMeasurer.setText(text);
+        if (labelMeasurer.getLayoutBounds().getWidth() <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "…";
+        int end = text.length();
+        while (end > 1) {
+            end--;
+            String candidate = text.substring(0, end).trim() + ellipsis;
+            labelMeasurer.setText(candidate);
+            if (labelMeasurer.getLayoutBounds().getWidth() <= maxWidth) {
+                return candidate;
+            }
+        }
+        return ellipsis;
     }
 
     //-------------------------------------------------------------------

@@ -9,13 +9,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import org.prelle.mud4j.gmcp.mudstandards.character.AbstractTraitDef;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitField;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitGroup;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitLayout;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedSkill;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedTrait;
+import org.prelle.mudevents.game.AbstractTraitDef;
+import org.prelle.mudevents.game.TraitField;
+import org.prelle.mudevents.game.TraitGroup;
+import org.prelle.mudevents.game.TraitLayout;
+import org.prelle.mudevents.game.TraitValue;
+import org.prelle.mudevents.game.TransmittedSkill;
+import org.prelle.mudevents.game.TransmittedTrait;
 import org.prelle.realmrunner.gmcp.CharTraitsEvent;
 
 import javafx.application.Platform;
@@ -57,7 +57,7 @@ public class CharTraitsView extends VBox {
 
 		content = new VBox(6);
 		content.getStyleClass().add("traits-content");
-		content.setPadding(new Insets(4));
+		content.setPadding(new Insets(4, 12, 4, 4));
 
 		placeholderLabel = new Label(placeholder);
 		placeholderLabel.getStyleClass().add("traits-placeholder");
@@ -322,6 +322,7 @@ public class CharTraitsView extends VBox {
 			String stats = statsOf(trait);
 			Label lbl = new Label((stats != null) ? stats : "");
 			lbl.getStyleClass().add("traits-stats");
+			applyUnlearned(lbl, trait);
 			yield lbl;
 		}
 		case TraitLayout.COL_VALUE  -> valueNode(trait, val);
@@ -329,6 +330,7 @@ public class CharTraitsView extends VBox {
 			String text = (val != null) ? val.getExtraAsString(column) : null;
 			Label lbl = new Label((text != null) ? text : "");
 			lbl.getStyleClass().add("traits-extra");
+			applyUnlearned(lbl, trait);
 			yield lbl;
 		}
 		};
@@ -352,12 +354,17 @@ public class CharTraitsView extends VBox {
 	}
 
 	//-------------------------------------------------------------------
+	private static void applyUnlearned(Label lbl, TransmittedTrait trait) {
+		if (trait instanceof TransmittedSkill skill && !skill.isLearned()) {
+			lbl.getStyleClass().add("traits-unlearned");
+		}
+	}
+
+	//-------------------------------------------------------------------
 	private static Label nameLabel(TransmittedTrait trait, String text) {
 		Label name = new Label(text);
 		name.getStyleClass().add("traits-name");
-		if (trait instanceof TransmittedSkill skill && !skill.isLearned()) {
-			name.getStyleClass().add("traits-unlearned");
-		}
+		applyUnlearned(name, trait);
 		if (trait.getDesc() != null && !trait.getDesc().isBlank()) {
 			name.setTooltip(new Tooltip(trait.getDesc()));
 		}
@@ -407,9 +414,7 @@ public class CharTraitsView extends VBox {
 			String mod = (val.getMod().doubleValue() > 0 ? "+" : "") + TraitValue.format(val.getMod());
 			lbl.setTooltip(new Tooltip("Modified by " + mod));
 		}
-		if (trait instanceof TransmittedSkill skill && !skill.isLearned()) {
-			lbl.getStyleClass().add("traits-unlearned");
-		}
+		applyUnlearned(lbl, trait);
 		return lbl;
 	}
 }

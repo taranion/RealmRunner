@@ -3,12 +3,12 @@ package org.prelle.realmrunner.gmcp;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.prelle.mud4j.gmcp.mudstandards.character.AbstractTraitDef;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsDef;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsValues;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharStatsDef;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharStatsValues;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
+import org.prelle.mudevents.game.AbstractTraitDef;
+import org.prelle.mudevents.game.TraitValue;
 import org.prelle.realmrunner.gmcp.CharTraitsEvent.Kind;
 
 /**

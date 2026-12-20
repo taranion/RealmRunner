@@ -3,10 +3,10 @@ package org.prelle.realmrunner.gmcp;
 import java.util.List;
 import java.util.Map;
 
-import org.prelle.mud4j.gmcp.mudstandards.character.AbstractTraitDef;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedTrait;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.game.AbstractTraitDef;
+import org.prelle.mudevents.game.TraitValue;
+import org.prelle.mudevents.game.TransmittedTrait;
 
 /**
  * The current state of the characters stats or skills (<code>mudstd.char.stats.*</code>

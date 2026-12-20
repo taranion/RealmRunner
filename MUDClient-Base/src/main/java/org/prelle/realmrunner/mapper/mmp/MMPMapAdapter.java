@@ -227,6 +227,7 @@ public class MMPMapAdapter {
         if (mmpRoom.getCoord() != null) {
             int z = (mmpRoom.getCoord().getZ() != null) ? mmpRoom.getCoord().getZ() : 0;
             room.setCoord(new Coord3D(mmpRoom.getCoord().getX(), mmpRoom.getCoord().getY(), z));
+            graph.setServerLayout(true);
         }
 
         if (mmpRoom.getExits() != null) {

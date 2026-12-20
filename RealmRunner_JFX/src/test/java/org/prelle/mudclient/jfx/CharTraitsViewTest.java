@@ -1,6 +1,7 @@
 package org.prelle.mudclient.jfx;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -8,10 +9,10 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsDef;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitGroup;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedSkill;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedTrait;
+import org.prelle.mudevents.game.TraitGroup;
+import org.prelle.mudevents.game.TraitValue;
+import org.prelle.mudevents.game.TransmittedSkill;
+import org.prelle.mudevents.game.TransmittedTrait;
 
 public class CharTraitsViewTest {
 

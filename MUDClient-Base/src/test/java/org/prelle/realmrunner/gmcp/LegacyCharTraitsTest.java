@@ -1,6 +1,10 @@
 package org.prelle.realmrunner.gmcp;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -10,10 +14,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.prelle.mud4j.gmcp.GMCPManager;
 import org.prelle.mud4j.gmcp.GenericGMCPCommand;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedSkill;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedTrait;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.game.TraitValue;
+import org.prelle.mudevents.game.TransmittedSkill;
+import org.prelle.mudevents.game.TransmittedTrait;
 
 /**
  * Char.Stats, Char.MaxStats, Char.Base, Char.Worth and Char.Skills of various MUDs

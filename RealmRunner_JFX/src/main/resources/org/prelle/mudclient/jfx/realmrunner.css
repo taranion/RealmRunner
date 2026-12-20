@@ -341,7 +341,9 @@
 }
 
 .traits-name.traits-unlearned,
-.traits-value.traits-unlearned {
+.traits-value.traits-unlearned,
+.traits-stats.traits-unlearned,
+.traits-extra.traits-unlearned {
     -fx-text-fill: -color-fg-subtle;
     -fx-font-style: italic;
 }

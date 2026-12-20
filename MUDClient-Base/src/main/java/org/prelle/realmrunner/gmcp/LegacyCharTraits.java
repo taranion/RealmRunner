@@ -8,13 +8,13 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.prelle.mud4j.gmcp.mudstandards.character.AbstractTraitDef;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharSkillsDef;
 import org.prelle.mud4j.gmcp.mudstandards.character.MudStdCharStatsDef;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitGroup;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedSkill;
-import org.prelle.mud4j.gmcp.mudstandards.character.TransmittedStat;
+import org.prelle.mudevents.game.AbstractTraitDef;
+import org.prelle.mudevents.game.TraitGroup;
+import org.prelle.mudevents.game.TraitValue;
+import org.prelle.mudevents.game.TransmittedSkill;
+import org.prelle.mudevents.game.TransmittedStat;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

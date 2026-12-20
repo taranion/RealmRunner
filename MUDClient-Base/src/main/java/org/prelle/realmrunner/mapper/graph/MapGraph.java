@@ -29,6 +29,12 @@ public class MapGraph {
      */
     private volatile int serverYSign = -1;
     private volatile boolean serverYSignKnown;
+    /**
+     * True when room coordinates in this zone are provided authoritatively by
+     * the server (e.g. via an attached MMP map or Room.Info grid coordinates).
+     * Disables automatic and manual graph relayouts so those positions are preserved.
+     */
+    private volatile boolean serverLayout;
 
     //-------------------------------------------------------------------
     public MapGraph() {
@@ -74,6 +80,14 @@ public class MapGraph {
 
     public void setServerYSignKnown(boolean known) {
         this.serverYSignKnown = known;
+    }
+
+    public boolean isServerLayout() {
+        return serverLayout;
+    }
+
+    public void setServerLayout(boolean serverLayout) {
+        this.serverLayout = serverLayout;
     }
 
     //-------------------------------------------------------------------

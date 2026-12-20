@@ -463,6 +463,25 @@ public class ConstraintGraphLayoutTest {
     }
 
     //-------------------------------------------------------------------
+    @Test
+    void testServerLayoutDisablesRelayout() {
+        MapGraph graph = new MapGraph("mmp-zone");
+        graph.setServerLayout(true);
+        addRoom(graph, "A", 0, 0, 0);
+        addRoom(graph, "B", 1, 0, 0);
+        addRoom(graph, "C", 2, 0, 0);
+        // Intentional overlap/misalignment provided by server MMP map
+        linkBoth(graph, "A", "C", Direction.EAST);
+
+        assertFalse(ConstraintGraphLayout.hasOverlapOnLevel(graph, 0));
+        assertFalse(ConstraintGraphLayout.needsRelayout(graph, 0));
+        assertFalse(ConstraintGraphLayout.relayoutLevel(graph, 0));
+        assertEquals(new Coord3D(0, 0, 0), graph.getRoom("A").getCoord());
+        assertEquals(new Coord3D(1, 0, 0), graph.getRoom("B").getCoord());
+        assertEquals(new Coord3D(2, 0, 0), graph.getRoom("C").getCoord());
+    }
+
+    //-------------------------------------------------------------------
     private static void addRoomWithTerrain(MapGraph graph, String id, String terrain, int x, int y) {
         RoomNode r = new RoomNode(id, id, new Coord3D(x, y, 0));
         r.setTerrain(terrain);

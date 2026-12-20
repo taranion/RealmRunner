@@ -180,7 +180,7 @@ public class ConstraintGraphLayout {
      * bridge ramps do not re-trigger layout continuously.
      */
     public static boolean hasOverlapOnLevel(MapGraph graph, int z) {
-        if (graph == null) return false;
+        if (graph == null || graph.isServerLayout()) return false;
         LevelData data = extractLevel(graph, z);
         List<RoomNode> rooms = data.rooms();
         if (rooms.size() < 2) return false;
@@ -233,7 +233,7 @@ public class ConstraintGraphLayout {
         if (hasOverlapOnLevel(graph, z)) {
             return true;
         }
-        if (graph == null) return false;
+        if (graph == null || graph.isServerLayout()) return false;
         LevelData data = extractLevel(graph, z);
         List<RoomNode> rooms = data.rooms();
         for (NormalizedEdge e : data.edges()) {
@@ -337,6 +337,11 @@ public class ConstraintGraphLayout {
      */
     public static boolean relayoutLevel(MapGraph graph, int z, long timeoutMs) {
         if (graph == null) return false;
+        if (graph.isServerLayout()) {
+            logger.log(Level.INFO, "Skipping Choco layout on zone {0} level {1}: layout is provided by server/MMP",
+                    graph.getZoneId(), z);
+            return false;
+        }
         LevelData data = extractLevel(graph, z);
         int n = data.rooms().size();
         if (n < 2) return false;

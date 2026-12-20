@@ -1,14 +1,16 @@
 package org.prelle.realmrunner.gmcp;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.prelle.mud4j.gmcp.GMCPManager;
-import org.prelle.mud4j.gmcp.mudstandards.character.TraitValue;
 import org.prelle.mudevents.PipeEvent;
+import org.prelle.mudevents.game.TraitValue;
 
 /**
  * mudstd.char.stats.* and mudstd.char.skills.* are merged into CharTraitsEvents

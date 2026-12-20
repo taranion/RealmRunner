@@ -114,6 +114,7 @@ public class WorldMapPersistence {
         CoordDto zoneAnchor;
         int serverYSign = -1;
         boolean serverYSignKnown;
+        boolean serverLayout;
         List<RoomDto> rooms = new ArrayList<>();
     }
 
@@ -254,6 +255,7 @@ public class WorldMapPersistence {
         }
         dto.serverYSign = graph.getServerYSign();
         dto.serverYSignKnown = graph.isServerYSignKnown();
+        dto.serverLayout = graph.isServerLayout();
 
         // Snapshot rooms sorted by id for stable, diff-friendly output
         List<RoomNode> rooms = new ArrayList<>(graph.getRooms());
@@ -406,6 +408,7 @@ public class WorldMapPersistence {
             graph.setServerYSign(dto.serverYSign);
         }
         graph.setServerYSignKnown(dto.serverYSignKnown);
+        graph.setServerLayout(dto.serverLayout);
 
         if (dto.rooms == null) return;
         for (RoomDto r : dto.rooms) {

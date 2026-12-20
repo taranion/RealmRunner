@@ -173,6 +173,7 @@ public class RoomInfoAdapter {
 			// 1b. Server sends the position of the room itself - it wins over derived positions
 			boolean serverPlaced = roomInfo.getGridCoord() != null;
 			if (serverPlaced) {
+			    graph.setServerLayout(true);
 			    coord = toGridCoord(graph, roomInfo, room, roomId, pendingDirection);
 			    // An unvisited placeholder guessed at this position is now wrong
 			    RoomNode occupant = graph.getRoomAt(coord);
@@ -180,7 +181,7 @@ public class RoomInfoAdapter {
 			        graph.moveRoom(occupant, null);
 			    }
 			    graph.moveRoom(room, null); // drop old index entry, re-added on upsert
-			} else if (derivedDir != null) {
+			} else if (derivedDir != null && !graph.isServerLayout()) {
 			    // Relative placement collided with another room: slice the grid instead of overwriting
 			    RoomNode occupant = graph.getRoomAt(coord);
 			    if (occupant != null && !occupant.getId().equals(roomId)) {
@@ -236,7 +237,7 @@ public class RoomInfoAdapter {
 			                if (dir.getDelta() != null) {
 			                    Coord3D targetCoord = curCoord.plus(dir.getDelta());
 			                    RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
-			                    if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced) {
+			                    if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced && !graph.isServerLayout()) {
 			                        graph.makeSpaceAt(targetCoord, dir);
 			                        existingAtTarget = graph.getRoomAt(targetCoord);
 			                    }
@@ -250,7 +251,7 @@ public class RoomInfoAdapter {
 			                topologyChanged = true;
 			                Coord3D targetCoord = curCoord.plus(dir.getDelta());
 			                RoomNode existingAtTarget = graph.getRoomAt(targetCoord);
-			                if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced) {
+			                if (existingAtTarget != null && !existingAtTarget.getId().equals(targetId) && !serverPlaced && !graph.isServerLayout()) {
 			                    graph.makeSpaceAt(targetCoord, dir);
 			                    existingAtTarget = graph.getRoomAt(targetCoord);
 			                }
@@ -345,7 +346,7 @@ public class RoomInfoAdapter {
 
 			// 4. Rebalance relative layouts via Choco if overlaps exist, or when topology changed and edges are misaligned
 			Coord3D finalCoord = room.getCoord();
-			if (!serverPlaced && finalCoord != null
+			if (!serverPlaced && !graph.isServerLayout() && finalCoord != null
 			        && (ConstraintGraphLayout.hasOverlapOnLevel(graph, finalCoord.z())
 			            || (topologyChanged && ConstraintGraphLayout.needsRelayout(graph, finalCoord.z())))) {
 			    ConstraintGraphLayout.relayoutLevel(graph, finalCoord.z());
