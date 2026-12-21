@@ -141,8 +141,10 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-dependency-plugin</artifactId>
-<!--                <executions>
+                <version>3.8.1</version>
+                <executions>
                     <execution>
+                        <?m2e ignore?>
                         <id>copy-dependencies</id>
                         <phase>package</phase>
                         <goals>
@@ -154,7 +156,7 @@
                         </configuration>
                     </execution>
                 </executions>
--->            </plugin>
+            </plugin>
 
 		<plugin>
             <groupId>org.panteleyev</groupId>
@@ -169,10 +171,9 @@
                 <destination>target/dist</destination>
                 <vendor>Stefan Prelle</vendor>
                 <!--<runtimeImage>${project.build.directory}/image</runtimeImage>-->
-                <module>org.prelle.realmrunner_cli/${mainClassName}</module>
-                <modulePaths>
-        	       <modulePath>target/jmods</modulePath>
-                </modulePaths>
+                <input>${project.build.directory}/jmods</input>
+                <mainJar>${project.build.finalName}.jar</mainJar>
+                <mainClass>${mainClassName}</mainClass>
                 <javaOptions>
                     <option>--enable-native-access=ALL-UNNAMED,org.prelle.libterminal.console</option>
                     <option>-Dglass.platform=headless</option>
@@ -211,51 +212,44 @@
             </executions>
         </plugin>
 
-<!--            <plugin>
-                <groupId>com.gluonhq</groupId>
-                <artifactId>gluonfx-maven-plugin</artifactId>
-                <version>${client.plugin.version}</version>
-                <configuration>
-                    <target>${gluonfx.target}</target>
-                    <mainClass>${mainClassName}</mainClass>
-                    <verbose>true</verbose>
-                    <bundlesList>
-                    </bundlesList>
-                    <resourcesList>
-                     </resourcesList>
-                    <runtimeArgs>
-                        <arg>-Dproject.version=${project.version}</arg>
-                        <arg>enable-native-access=ALL-UNNAMED,org.prelle.libterminal.console</arg>
-                    </runtimeArgs>
-                    <nativeImageArgs>
-                        <arg>-H:IncludeLocales=en,de</arg>
-                        <arg>-H:+UnlockExperimentalVMOptions</arg>
-                        <arg>-H:+ForeignAPISupport</arg>
-                        <arg>initialize-at-build-time=com.graphicmud.GMLoggerFinder,com.graphicmud.GMLogger</arg>
-                        <arg>-H:Features=org.prelle.realmrunner.terminal.FFMFeature</arg>
-                    </nativeImageArgs>
-                    <attachList>
-                    </attachList>
-                    <releaseConfiguration>
-                        <description>Terminal MUD client</description>
-                        <vendor>Stefan Prelle</vendor>
-                        <version>${project.version}</version>
-                         macOS
-                        <macAppCategory>public.app-category.role-playing-games</macAppCategory>
-                        <macAppStore>false</macAppStore>
-                        <skipSigning>true</skipSigning>
-                         macOS / iOS
-                        <bundleName>RealmRunner</bundleName>
-                        <bundleVersion>${env.GITHUB_RUN_NUMBER}</bundleVersion>
-
-                         Android
-                        <appLabel>RealmRunner</appLabel>
-                        <versionCode>${env.GITHUB_RUN_NUMBER}</versionCode>
-                        <versionName>${project.version}</versionName>
-                    </releaseConfiguration>
-                </configuration>
-            </plugin>
--->
       </plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<id>native</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.graalvm.buildtools</groupId>
+						<artifactId>native-maven-plugin</artifactId>
+						<version>1.1.21</version>
+						<extensions>true</extensions>
+						<executions>
+							<execution>
+								<id>build-native</id>
+								<goals>
+									<goal>compile-no-fork</goal>
+								</goals>
+								<phase>package</phase>
+							</execution>
+						</executions>
+						<configuration>
+							<imageName>realmrunner-cli</imageName>
+							<mainClass>${mainClassName}</mainClass>
+							<buildArgs>
+								<buildArg>-H:IncludeLocales=en,de</buildArg>
+								<buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
+								<buildArg>-H:+ForeignAPISupport</buildArg>
+								<buildArg>--enable-native-access=ALL-UNNAMED,org.prelle.libterminal.console</buildArg>
+								<buildArg>--initialize-at-build-time=com.graphicmud.GMLoggerFinder,com.graphicmud.GMLogger</buildArg>
+								<buildArg>--features=org.prelle.realmrunner.terminal.FFMFeature</buildArg>
+								<buildArg>-Dproject.version=${project.version}</buildArg>
+							</buildArgs>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 </project>

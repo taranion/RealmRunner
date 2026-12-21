@@ -45,22 +45,20 @@ jobs:
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
     - name: Compile CLI Interpreted DEB
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml jpackage:jpackage@linuxDEB
-    - name: Compile CLI Interpreted DEB
+    - name: Compile CLI Interpreted RPM
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml jpackage:jpackage@linuxRPM
     - name: Compile CLI Native
-      run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml gluonfx:build 
-    - name: Package CLI Native
-      run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml gluonfx:package
+      run: mvn -B -s settings.xml -pl RealmRunner_CLI -Pnative package -DskipTests
 
     - name: Results
-      run: cd RealmRunner_CLI/target ; ls -l ; ls -l dist ; ls -l gluonfx/x86_64-linux/
+      run: ls -l RealmRunner_CLI/target ; ls -l RealmRunner_CLI/target/dist || true
       
     - name: Prepare
       run: |
-        mkdir artifacts 
+        mkdir -p artifacts
         cp RealmRunner_CLI/target/realmrunner-cli*with-dependencies.jar artifacts/realmrunner-cli-${{ env.RELEASE_VERSION }}.jar
-        cp RealmRunner_CLI/target/dist/* artifacts/
-        cp "RealmRunner_CLI/target/gluonfx/x86_64-linux/Realm Runner CLI" artifacts/realmrunner-cli
+        cp RealmRunner_CLI/target/dist/* artifacts/ 2>/dev/null || true
+        cp RealmRunner_CLI/target/realmrunner-cli artifacts/realmrunner-cli
         ls -l artifacts/
     - name: FAT JAR
       uses: actions/upload-artifact@v7

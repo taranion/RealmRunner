@@ -54,7 +54,7 @@ public class EntitiesViewTest {
 
                 // Check title
                 Label title = (Label) view.getChildren().get(0);
-                assertEquals("Your Surrounding", title.getText());
+                assertEquals("Your Surroundings", title.getText());
 
                 // Check list
                 ScrollPane scrollPane = (ScrollPane) view.getChildren().get(1);

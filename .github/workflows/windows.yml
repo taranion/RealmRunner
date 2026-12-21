@@ -50,23 +50,23 @@ jobs:
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
     - name: Compile CLI Native
-      continue-on-error: true
-      run: cd RealmRunner_CLI ; mvn -B -s ..\settings.xml gluonfx:build; ls target\
-
-    - name: Package CLI Native
-      continue-on-error: true
-      run: cd RealmRunner_CLI ; mvn -B -s ..\settings.xml gluonfx:package; dir target\gluonfx\x86_64-windows
+      run: mvn -B -s settings.xml -pl RealmRunner_CLI -Pnative package "-DskipTests"
 
     - name: Results
-      run: cd RealmRunner_CLI\target ; dir ; dir dist ; dir gluonfx\x86_64-windows
+      run: dir RealmRunner_CLI\target
 
     - name: Prepare
       continue-on-error: true
       run: |
-        cp RealmRunner_CLI\target\dist\* artifacts\
+        cp RealmRunner_CLI\target\dist\* artifacts\ 2>$null
+        cp RealmRunner_CLI\target\realmrunner-cli.exe artifacts\realmrunner-cli.exe
         ls -l artifacts/
-        cp "RealmRunner_CLI\target\gluonfx\x86_64-windows\Realm Runner CLI" artifacts\realmrunner
-        ls -l artifacts/
+
+    - name: Executable
+      uses: actions/upload-artifact@v7
+      with:
+        name: realmrunner-cli-${{ env.RELEASE_VERSION }}-WINDOWS-EXECUTABLE
+        path: artifacts/realmrunner-cli.exe
     
     - name: Release
       uses: softprops/action-gh-release@v3
