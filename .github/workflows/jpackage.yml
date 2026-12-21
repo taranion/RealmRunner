@@ -52,19 +52,19 @@ jobs:
         run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@linuxRPM -Djpackage.appVersion=${{ steps.version.outputs.app }}
 
       - name: Upload DEB artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: realmrunner-linux-deb-${{ steps.version.outputs.app }}
           path: RealmRunner_JFX/target/dist/*.deb
 
       - name: Upload RPM artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: realmrunner-linux-rpm-${{ steps.version.outputs.app }}
           path: RealmRunner_JFX/target/dist/*.rpm
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
@@ -76,10 +76,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Temurin JDK 27
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '27'
@@ -111,13 +111,13 @@ jobs:
         run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@winMSI -Djpackage.appVersion=${{ steps.version.outputs.app }}
 
       - name: Upload MSI artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: realmrunner-windows-msi-${{ steps.version.outputs.app }}
           path: RealmRunner_JFX/target/dist/*.msi
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: RealmRunner_JFX/target/dist/*.msi
@@ -127,10 +127,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Temurin JDK 27
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '27'
@@ -152,13 +152,13 @@ jobs:
         run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@macDMG -Djpackage.appVersion=${{ steps.version.outputs.app }}
 
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: realmrunner-macos-arm64-dmg-${{ steps.version.outputs.app }}
           path: RealmRunner_JFX/target/dist/*.dmg
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: RealmRunner_JFX/target/dist/*.dmg

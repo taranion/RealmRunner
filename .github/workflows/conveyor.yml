@@ -57,13 +57,13 @@ jobs:
           extra_flags: -f RealmRunner_JFX/conveyor.conf -Kapp.version=${{ steps.version.outputs.app }} --passphrase=env:CONVEYOR_PASSPHRASE --parallelism=2
 
       - name: Upload Conveyor site artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: realmrunner-conveyor-${{ steps.version.outputs.app }}
           path: RealmRunner_JFX/output/*
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: RealmRunner_JFX/output/*
