@@ -641,3 +641,56 @@
     -fx-text-fill: -color-fg-on-accent;
     -fx-opacity: 0.85;
 }
+
+/* Trigger editor */
+.trigger-editor-view {
+    -fx-background-color: transparent;
+}
+.trigger-editor-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+}
+.trigger-editor-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+.trigger-rule-list {
+    -fx-background-color: transparent;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+}
+.trigger-mono {
+    -fx-font-family: "JetBrains Mono", "DejaVu Sans Mono", "Consolas", monospace;
+}
+.trigger-muted {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 12px;
+}
+.trigger-preview-card {
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+    -fx-border-width: 1px;
+}
+.trigger-match-status {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+}
+.trigger-status-ok {
+    -fx-text-fill: -color-success-fg;
+}
+.trigger-status-error {
+    -fx-text-fill: -color-danger-fg;
+    -fx-font-size: 12px;
+}
+.trigger-pattern-invalid {
+    -fx-border-color: -color-danger-emphasis;
+    -fx-border-radius: 4px;
+}
+.trigger-group-key {
+    -fx-text-fill: -color-accent-fg;
+    -fx-font-weight: bold;
+}
+

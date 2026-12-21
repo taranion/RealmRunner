@@ -482,6 +482,95 @@ public class ConstraintGraphLayoutTest {
     }
 
     //-------------------------------------------------------------------
+    /**
+     * Regression test for rom.mud.de zone 30 (Temple of New Midgaard):
+     * an L/T-shaped cluster of visited Inside rooms whose bounding box has
+     * empty corners occupied by unvisited/non-Inside rooms pinned on both axes.
+     */
+    @Test
+    public void testNonRectangularInsideClusterAllowsExternalRoomInEmptyCorner() {
+        MapGraph graph = new MapGraph();
+        graph.setZoneId("30");
+
+        // Deliberately scramble starting coordinates so relayout is required
+        addRoomWithTerrain(graph, "3078", "Inside", 0, 0);
+        addRoomWithTerrain(graph, "3054", "Inside", 2, 0);
+        addRoomWithTerrain(graph, "3066", "Inside", 0, 1);
+        addRoomWithTerrain(graph, "3000", "Inside", 1, 1);
+        addRoomWithTerrain(graph, "3001", "Inside", 2, 1);
+        addRoomWithTerrain(graph, "3063", "Inside", 3, 1);
+        addRoomWithTerrain(graph, "3076", "Inside", 1, 2);
+        // Unvisited rooms (terrain == null) pinned strictly inside empty bbox corners
+        addRoomWithTerrain(graph, "3050", null, 0, 0); // overlaps 3078 initially
+        addRoomWithTerrain(graph, "3071", null, 0, 1); // overlaps 3066 initially
+
+        // Inside cluster backbone
+        linkBoth(graph, "3078", "3066", Direction.SOUTH);
+        linkBoth(graph, "3066", "3000", Direction.EAST);
+        linkBoth(graph, "3000", "3001", Direction.EAST);
+        linkBoth(graph, "3001", "3063", Direction.EAST);
+        linkBoth(graph, "3054", "3001", Direction.SOUTH);
+        linkBoth(graph, "3000", "3076", Direction.SOUTH);
+
+        // External rooms pinned into empty corners (1, 0) and (0, 2)
+        linkBoth(graph, "3078", "3050", Direction.EAST);
+        linkBoth(graph, "3050", "3054", Direction.EAST);
+        linkBoth(graph, "3066", "3071", Direction.SOUTH);
+        linkBoth(graph, "3071", "3076", Direction.EAST);
+
+        assertTrue(ConstraintGraphLayout.needsRelayout(graph, 0));
+        assertTrue(ConstraintGraphLayout.relayoutLevel(graph, 0, 2000));
+        assertFalse(ConstraintGraphLayout.hasOverlapOnLevel(graph, 0));
+        assertFalse(ConstraintGraphLayout.needsRelayout(graph, 0));
+        assertAllIndexed(graph);
+        assertAllDirectionsExact(graph, 0);
+
+        // Verify the two unvisited rooms occupy the exact empty corners
+        Coord3D c3078 = graph.getRoom("3078").getCoord();
+        assertEquals(new Coord3D(c3078.x() + 1, c3078.y(), 0), graph.getRoom("3050").getCoord());
+        assertEquals(new Coord3D(c3078.x(), c3078.y() + 2, 0), graph.getRoom("3071").getCoord());
+    }
+
+    //-------------------------------------------------------------------
+    @Test
+    public void testAsyncScheduleRelayoutResolvesOverlaps() throws Exception {
+        MapGraph graph = new MapGraph("async_test");
+        addRoom(graph, "A", 0, 0, 0);
+        addRoom(graph, "B", 0, 0, 0);
+        addRoom(graph, "C", 1, 0, 0);
+        linkBoth(graph, "A", "B", Direction.EAST);
+        linkBoth(graph, "B", "C", Direction.EAST);
+
+        assertTrue(ConstraintGraphLayout.hasOverlapOnLevel(graph, 0));
+        var future = ConstraintGraphLayout.scheduleRelayoutLevel(graph, 0, true);
+        assertTrue(future.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(ConstraintGraphLayout.awaitPendingRelayouts(graph, 2000));
+        assertFalse(ConstraintGraphLayout.hasOverlapOnLevel(graph, 0));
+        assertAllIndexed(graph);
+        assertAllDirectionsExact(graph, 0);
+    }
+
+    //-------------------------------------------------------------------
+    @Test
+    public void testApplyCoordinatesRejectsStaleGeneration() {
+        MapGraph graph = new MapGraph("stale_test");
+        addRoom(graph, "A", 0, 0, 0);
+        addRoom(graph, "B", 1, 0, 0);
+        long oldGen = graph.getLayoutGeneration();
+
+        // Simulate a newer mutation occurring while the solver ran
+        addRoom(graph, "C", 2, 0, 0);
+
+        java.util.Map<RoomNode, Coord3D> staleCoords = java.util.Map.of(
+                graph.getRoom("A"), new Coord3D(10, 10, 0),
+                graph.getRoom("B"), new Coord3D(11, 10, 0));
+        assertFalse(graph.applyCoordinatesIfGenerationMatches(staleCoords, oldGen));
+        assertEquals(new Coord3D(0, 0, 0), graph.getRoom("A").getCoord());
+        assertEquals(new Coord3D(1, 0, 0), graph.getRoom("B").getCoord());
+        assertEquals(new Coord3D(2, 0, 0), graph.getRoom("C").getCoord());
+    }
+
+    //-------------------------------------------------------------------
     private static void addRoomWithTerrain(MapGraph graph, String id, String terrain, int x, int y) {
         RoomNode r = new RoomNode(id, id, new Coord3D(x, y, 0));
         r.setTerrain(terrain);

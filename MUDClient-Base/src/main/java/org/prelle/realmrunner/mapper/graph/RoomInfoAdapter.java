@@ -347,12 +347,10 @@ public class RoomInfoAdapter {
 			    }
 			}
 
-			// 4. Rebalance relative layouts via Choco if overlaps exist, or when topology changed and edges are misaligned
+			// 4. Schedule asynchronous Choco rebalancing so GMCP/event handling is never blocked
 			Coord3D finalCoord = room.getCoord();
-			if (!serverPlaced && !graph.isServerLayout() && finalCoord != null
-			        && (ConstraintGraphLayout.hasOverlapOnLevel(graph, finalCoord.z())
-			            || (topologyChanged && ConstraintGraphLayout.needsRelayout(graph, finalCoord.z())))) {
-			    ConstraintGraphLayout.relayoutLevel(graph, finalCoord.z());
+			if (!serverPlaced && !graph.isServerLayout() && finalCoord != null) {
+			    ConstraintGraphLayout.scheduleRelayoutLevel(graph, finalCoord.z(), topologyChanged);
 			}
 		} catch (Exception e) {
 			// TODO Auto-generated catch block

@@ -16,17 +16,17 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class RoomNode {
 
-    private String id;
-    private String name;
-    private String zone;
-    private String terrain;
+    private volatile String id;
+    private volatile String name;
+    private volatile String zone;
+    private volatile String terrain;
     /** Indoor flag reported by the server - {@code null} when unknown */
-    private Boolean indoors;
-    private Coord3D coord;
-    private boolean visited;
-    private boolean current;
-    private boolean route;
-    private boolean destination;
+    private volatile Boolean indoors;
+    private volatile Coord3D coord;
+    private volatile boolean visited;
+    private volatile boolean current;
+    private volatile boolean route;
+    private volatile boolean destination;
 
     private final Map<Direction, ExitLink> exits = new EnumMap<>(Direction.class);
     private final List<ExitLink> customExits = new ArrayList<>();
@@ -71,7 +71,7 @@ public class RoomNode {
     }
 
     //-------------------------------------------------------------------
-    public void addExit(ExitLink exit) {
+    public synchronized void addExit(ExitLink exit) {
         if (exit == null) return;
         exit.setFromRoomId(this.id);
         if (exit.getDirection() != null && exit.getDirection() != Direction.OTHER) {
@@ -83,35 +83,37 @@ public class RoomNode {
     }
 
     //-------------------------------------------------------------------
-    public void removeExit(Direction direction) {
+    public synchronized void removeExit(Direction direction) {
         if (direction != null && direction != Direction.OTHER) {
             exits.remove(direction);
         }
     }
 
     //-------------------------------------------------------------------
-    public ExitLink getExit(Direction direction) {
+    public synchronized ExitLink getExit(Direction direction) {
         if (direction == null || direction == Direction.OTHER) return null;
         return exits.get(direction);
     }
 
     //-------------------------------------------------------------------
-    public boolean hasExit(Direction direction) {
+    public synchronized boolean hasExit(Direction direction) {
         return direction != null && exits.containsKey(direction);
     }
 
     //-------------------------------------------------------------------
-    public Map<Direction, ExitLink> getStandardExits() {
-        return Collections.unmodifiableMap(exits);
+    public synchronized Map<Direction, ExitLink> getStandardExits() {
+        if (exits.isEmpty()) return Collections.emptyMap();
+        return Collections.unmodifiableMap(new EnumMap<>(exits));
     }
 
     //-------------------------------------------------------------------
-    public List<ExitLink> getCustomExits() {
-        return Collections.unmodifiableList(customExits);
+    public synchronized List<ExitLink> getCustomExits() {
+        if (customExits.isEmpty()) return Collections.emptyList();
+        return List.copyOf(customExits);
     }
 
     //-------------------------------------------------------------------
-    public Collection<ExitLink> getAllExits() {
+    public synchronized Collection<ExitLink> getAllExits() {
         List<ExitLink> all = new ArrayList<>(exits.values());
         all.addAll(customExits);
         return Collections.unmodifiableCollection(all);
@@ -186,11 +188,13 @@ public class RoomNode {
      * such a flag - if its terrain is called "inside"/"indoors".
      */
     public boolean isIndoors() {
-        if (indoors != null) {
-            return indoors;
+        Boolean flag = this.indoors;
+        if (flag != null) {
+            return flag;
         }
-        return terrain != null
-                && (terrain.equalsIgnoreCase("inside") || terrain.equalsIgnoreCase("indoors") || terrain.equalsIgnoreCase("indoor"));
+        String t = this.terrain;
+        return t != null
+                && (t.equalsIgnoreCase("inside") || t.equalsIgnoreCase("indoors") || t.equalsIgnoreCase("indoor"));
     }
 
     public Coord3D getCoord() {
@@ -250,7 +254,7 @@ public class RoomNode {
 
     //-------------------------------------------------------------------
     @Override
-    public String toString() {
+    public synchronized String toString() {
         return "RoomNode{" +
                "id='" + id + '\'' +
                ", name='" + name + '\'' +

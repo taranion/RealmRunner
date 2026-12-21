@@ -144,6 +144,10 @@ public class MUDClientMain extends Application {
 
 	//-------------------------------------------------------------------
 	private void initComponents() {
+		if (mainConfig != null) {
+			musicEnabled.set(mainConfig.getMusic() == null || mainConfig.getMusic());
+			soundEnabled.set(mainConfig.getSound() == null || mainConfig.getSound());
+		}
 		btnMusic = new SwitchIconButton(musicEnabled, "musical-note.png", "no-music.png", "Toggle game music");
 		btnSound = new SwitchIconButton(soundEnabled, "sound-waves.png", "no-sound.png", "Toggle game sounds");
 		themeSwitcher = new ThemeSwitcher();
@@ -155,10 +159,20 @@ public class MUDClientMain extends Application {
 		// Views drawing on a canvas (e.g. MapView) follow light/dark
 		AppThemes.addListener(theme -> darkMode.set(theme.dark()));
 		btnMusic.setOnAction( (_) -> {
-			musicEnabled.set(!musicEnabled.get());
+			boolean next = !musicEnabled.get();
+			musicEnabled.set(next);
+			if (mainConfig != null) {
+				mainConfig.setMusic(next);
+				saveConfig();
+			}
 		});
 		btnSound.setOnAction( (_) -> {
-			soundEnabled.set(!soundEnabled.get());
+			boolean next = !soundEnabled.get();
+			soundEnabled.set(next);
+			if (mainConfig != null) {
+				mainConfig.setSound(next);
+				saveConfig();
+			}
 		});
 	}
 
@@ -172,6 +186,10 @@ public class MUDClientMain extends Application {
 		// Add welcome pane
 		welcome = new WelcomePane((name, cfg, account) -> connectWith(name, cfg, account, stage));
 		welcome.setOnWorldSettingsSaved((name, cfg, accounts) -> {
+			if (mainConfig != null && name != null && !name.isBlank() && cfg != null) {
+				mainConfig.addWorld(name, cfg);
+				saveConfig();
+			}
 			if (playHistory != null) {
 				playHistory.updateWorldSettings(name, cfg, accounts);
 				welcome.setData(mainConfig, playHistory);
@@ -224,30 +242,50 @@ public class MUDClientMain extends Application {
 	}
 
 	//-------------------------------------------------------------------
-	public void readConfig() throws FileNotFoundException {
+	static Yaml createYaml() {
 		DumperOptions options = new DumperOptions();
-        options.setIndent(2);
-        options.setPrettyFlow(true);
-        // Fix below - additional configuration
-        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+		options.setIndent(2);
+		options.setPrettyFlow(true);
+		options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
 
 		Representer representer = new Representer(options) {
-		    @Override
-		    protected NodeTuple representJavaBeanProperty(Object javaBean, Property property, Object propertyValue,Tag customTag) {
-		        // if value of property is null, ignore it.
-		        if (propertyValue == null) {
-		            return null;
-		        }
-		        else {
-		            return super.representJavaBeanProperty(javaBean, property, propertyValue, customTag);
-		        }
-		    }
+			{
+				this.representers.put(URI.class, data -> representScalar(Tag.STR, data.toString()));
+			}
+
+			@Override
+			protected NodeTuple representJavaBeanProperty(Object javaBean, Property property, Object propertyValue, Tag customTag) {
+				if (propertyValue == null) {
+					return null;
+				}
+				return super.representJavaBeanProperty(javaBean, property, propertyValue, customTag);
+			}
 		};
 		representer.addClassTag(MainConfig.class, Tag.MAP);
 
+		org.yaml.snakeyaml.constructor.Constructor constructor =
+				new org.yaml.snakeyaml.constructor.Constructor(MainConfig.class, new org.yaml.snakeyaml.LoaderOptions()) {
+			@Override
+			protected Object constructObjectNoCheck(org.yaml.snakeyaml.nodes.Node node) {
+				if (node.getType() == URI.class) {
+					if (node instanceof org.yaml.snakeyaml.nodes.ScalarNode scalar) {
+						String value = scalar.getValue();
+						return (value == null || value.isBlank()) ? null : URI.create(value.trim());
+					}
+					if (node instanceof org.yaml.snakeyaml.nodes.MappingNode mapping && mapping.getValue().isEmpty()) {
+						return null;
+					}
+				}
+				return super.constructObjectNoCheck(node);
+			}
+		};
 
+		return new Yaml(constructor, representer, options);
+	}
 
-		Yaml yaml = new Yaml(representer);
+	//-------------------------------------------------------------------
+	public void readConfig() throws FileNotFoundException {
+		Yaml yaml = createYaml();
 		String homeDir  = System.getProperty("user.home", "/tmp");
 		Path configDir  = Paths.get(homeDir, ".realmrunner");
 		Path configFile = configDir.resolve("config.yml");
@@ -260,6 +298,31 @@ public class MUDClientMain extends Application {
 			e.printStackTrace();
 		}
 		System.out.println("Main config = "+mainConfig);
+	}
+
+	//-------------------------------------------------------------------
+	public void saveConfig() {
+		if (mainConfig == null || MainConfig.CONFIG_DIR == null) {
+			return;
+		}
+		Path configFile = MainConfig.CONFIG_DIR.resolve("config.yml");
+		try {
+			Files.createDirectories(MainConfig.CONFIG_DIR);
+			Path tmp = MainConfig.CONFIG_DIR.resolve("config.yml.tmp");
+			try (java.io.Writer out = Files.newBufferedWriter(tmp, java.nio.charset.StandardCharsets.UTF_8)) {
+				createYaml().dump(mainConfig, out);
+			}
+			try {
+				Files.move(tmp, configFile,
+						java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+						java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			} catch (java.nio.file.AtomicMoveNotSupportedException e) {
+				Files.move(tmp, configFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
+			logger.log(Level.INFO, "Saved config to {0}", configFile.toAbsolutePath());
+		} catch (IOException e) {
+			logger.log(Level.WARNING, "Failed saving config to {0}: {1}", configFile, e.getMessage());
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -277,6 +340,15 @@ public class MUDClientMain extends Application {
 		
 		MUDSessionUserInterfaceJFX ui = new MUDSessionUserInterfaceJFX();
 		ui.setMSSPListener(info -> onMSSPReceived(name, connectWith, info));
+		ui.setConfigHandlers(mainConfig, updated -> {
+			if (mainConfig != null && name != null && !name.isBlank()) {
+				mainConfig.addWorld(name, updated);
+				saveConfig();
+				if (welcome != null) {
+					welcome.setData(mainConfig, playHistory);
+				}
+			}
+		});
 		
 		// Start a new MUDSession
 		try {
@@ -287,10 +359,17 @@ public class MUDClientMain extends Application {
 					.withWebsocketSubprotocol(connectWith.getWebsocketSubprotocol())
 					.withMxpEnabled(connectWith.isMXPEnabled())
 					.withAutoLoginAccount(account)
+					.withConfig(connectWith)
 //					.setClientConfig(connectWith)
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")
 					.build();
 			if (session!=null) {
+				if (connectWith.getEchoTrigger() == null && mainConfig != null) {
+					session.setEchoTrigger(mainConfig.isEchoTriggerEnabled());
+				}
+				if (connectWith.getTriggersEnabled() == null && mainConfig != null) {
+					session.setTriggersEnabled(mainConfig.isTriggersEnabled());
+				}
 				// Tab title: the name the server announces (GMCP Core.Hello sent by the server),
 				// otherwise the name of the world, otherwise the host name
 				String title = (name!=null && !name.isBlank()) ? name : connectWith.getServer();

@@ -43,6 +43,7 @@ public class MUDLinkController implements TerminalLinkHandler {
 
 	private final Tooltip hoverCard = new Tooltip();
 	private ContextMenu menu;
+	private java.util.function.BiConsumer<org.prelle.realmrunner.feature.trigger.TriggerScope, String> triggerDisableHandler;
 
 	//-------------------------------------------------------------------
 	/**
@@ -60,11 +61,25 @@ public class MUDLinkController implements TerminalLinkHandler {
 	}
 
 	//-------------------------------------------------------------------
+	public void setTriggerDisableHandler(
+			java.util.function.BiConsumer<org.prelle.realmrunner.feature.trigger.TriggerScope, String> handler) {
+		this.triggerDisableHandler = handler;
+	}
+
+	//-------------------------------------------------------------------
 	/**
 	 * @see org.prelle.ghostty.TerminalLinkHandler#linkActivated(java.lang.String, double, double)
 	 */
 	@Override
 	public void linkActivated(String uri, double screenX, double screenY) {
+		var disableTarget = org.prelle.realmrunner.feature.trigger.TriggerEngine.parseDisableLink(uri);
+		if (disableTarget.isPresent()) {
+			if (triggerDisableHandler != null) {
+				var target = disableTarget.get();
+				triggerDisableHandler.accept(target.scope(), target.ruleId());
+			}
+			return;
+		}
 		MUDLink link = MUDLink.parse(uri);
 		if (!link.isSupported()) {
 			// Never hand unknown schemes to the operating system

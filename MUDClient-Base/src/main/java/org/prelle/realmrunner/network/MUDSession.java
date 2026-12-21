@@ -27,6 +27,9 @@ import org.prelle.mudevents.telnet.MUDClientTelnet;
 import org.prelle.mxp.telnet.MXPOption;
 import org.prelle.realmrunner.debug.PipeEventRecorder;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
+import org.prelle.realmrunner.feature.trigger.TriggerEngine;
+import org.prelle.realmrunner.feature.trigger.TriggerRule;
+import org.prelle.realmrunner.feature.trigger.TriggerStore;
 import org.prelle.realmrunner.feature.tts.AutoTTS;
 import org.prelle.realmrunner.gmcp.GMCPClient;
 import org.prelle.realmrunner.link.LinkCapability;
@@ -78,11 +81,15 @@ public class MUDSession implements MUDEventProcessor {
 	private MediaPlayerProcessor media;
 	private LLMAutoTranslate translator;
 	private AutoTTS tts;
+	private TriggerEngine triggerEngine;
 	/** Interprets MXP - NULL if MXP is disabled for this world */
 	private MXPProcessor mxpProcessor;
 	private boolean mxpEnabled;
 	private WorldAccount autoLoginAccount;
 	private AutoLoginHandler autoLoginHandler;
+	private Config config;
+	private volatile boolean echoTrigger;
+	private volatile boolean triggersEnabled = true;
 	/** Remembers the last events for debugging */
 	private final PipeEventRecorder recorder = new PipeEventRecorder();
 	@Setter
@@ -96,15 +103,18 @@ public class MUDSession implements MUDEventProcessor {
      */
     @Builder(setterPrefix = "with")
     public MUDSession(String world, URI target, Charset encoding, MUDSessionUserInterface userInterface,
-    		String websocketSubprotocol, Boolean mxpEnabled, WorldAccount autoLoginAccount) throws IOException {
+    		String websocketSubprotocol, Boolean mxpEnabled, WorldAccount autoLoginAccount, Config config) throws IOException {
 		logger.log(Level.INFO, "ENTER: MUDSession.<init>");
 		Objects.requireNonNull(userInterface, "User interface must be set ");
 		Objects.requireNonNull(world, "World name must be set");
 		this.ui = userInterface;
 		this.world = world;
 		this.subprotocol = websocketSubprotocol;
+		this.config = config;
 		this.mxpEnabled = (mxpEnabled == null) || mxpEnabled;
 		this.autoLoginAccount = autoLoginAccount;
+		this.echoTrigger = (config != null) && config.isEchoTriggerEnabled();
+		this.triggersEnabled = (config == null) || config.isTriggersEnabled();
 		
 		this.pipeline = new MUDEventPipeline("Session-" + world);
 		this.connection = createConnection(target);
@@ -174,6 +184,7 @@ public class MUDSession implements MUDEventProcessor {
 		}
 		pipeline
 			.then(new MSPProcessor())
+			.then(initTriggers())
 			.then(recorder)
 			.then(media);
     }
@@ -251,9 +262,83 @@ public class MUDSession implements MUDEventProcessor {
     		.then(mudDownReceiver)
     		.then(mapper)
     		.then(ansi)
+    		.then(initTriggers())
     		.then(recorder)
     		.then(media);
     }
+
+	//-------------------------------------------------------------------
+	private TriggerEngine initTriggers() {
+		triggerEngine = new TriggerEngine(this::sendSilentLine);
+		triggerEngine.setEchoTrigger(echoTrigger);
+		triggerEngine.setEnabled(triggersEnabled);
+		try {
+			List<TriggerRule> worldRules = TriggerStore.loadWorldTriggers(world);
+			String accountLogin = getAccountLogin();
+			List<TriggerRule> accountRules = accountLogin != null
+					? TriggerStore.loadAccountTriggers(world, accountLogin)
+					: List.of();
+			triggerEngine.setAllRules(worldRules, accountRules);
+			logger.log(Level.INFO, "Loaded {0} world trigger(s) and {1} account trigger(s) for {2}",
+					worldRules.size(), accountRules.size(), world);
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "Trigger persistence disabled for {0}: {1}", world, e.getMessage());
+		}
+		return triggerEngine;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @return The login name of the account used for this session, or {@code null}
+	 *         when connected without selecting a stored account.
+	 */
+	public String getAccountLogin() {
+		return (autoLoginAccount != null && autoLoginAccount.login() != null && !autoLoginAccount.login().isBlank())
+				? autoLoginAccount.login()
+				: null;
+	}
+
+	//-------------------------------------------------------------------
+	public boolean isEchoTriggerEnabled() {
+		return echoTrigger;
+	}
+
+	//-------------------------------------------------------------------
+	public void setEchoTrigger(boolean enabled) {
+		this.echoTrigger = enabled;
+		if (triggerEngine != null) {
+			triggerEngine.setEchoTrigger(enabled);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public boolean isTriggersEnabled() {
+		return triggersEnabled;
+	}
+
+	//-------------------------------------------------------------------
+	public void setTriggersEnabled(boolean enabled) {
+		this.triggersEnabled = enabled;
+		if (triggerEngine != null) {
+			triggerEngine.setEnabled(enabled);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Apply updated configuration settings to the live session.
+	 */
+	public void applyConfig(Config updated) {
+		if (updated == null) {
+			return;
+		}
+		this.config = updated;
+		setEchoTrigger(updated.isEchoTriggerEnabled());
+		setTriggersEnabled(updated.isTriggersEnabled());
+		if (updated.getLocalEcho() != null && console != null) {
+			console.setLocalEchoActive(updated.getLocalEcho());
+		}
+	}
 
 	//-------------------------------------------------------------------
 	private void initMapperPersistence() {

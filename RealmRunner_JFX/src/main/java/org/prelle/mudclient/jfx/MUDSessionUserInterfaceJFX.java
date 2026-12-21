@@ -38,6 +38,7 @@ import org.prelle.mud4j.gmcp.webview.WebviewOpen;
 import org.prelle.mudclient.jfx.MUDClientMain.HistoryEntry;
 import org.prelle.mudclient.jfx.frame.FrameManager;
 import org.prelle.mudclient.jfx.frame.MUDDockPane;
+import org.prelle.mudclient.jfx.trigger.TriggerEditorView;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.Resource;
 import org.prelle.mudevents.ResourceDefinition;
@@ -56,6 +57,8 @@ import org.prelle.mudevents.game.EntityListScope;
 import org.prelle.mudevents.telnet.TelnetCommandEvent;
 import org.prelle.realmrunner.mapper.MapUpdateEvent;
 import org.prelle.realmrunner.mapper.graph.MapGraph;
+import org.prelle.realmrunner.network.AbstractConfig;
+import org.prelle.realmrunner.network.Config;
 import org.prelle.realmrunner.network.ConnectionLostEvent;
 import org.prelle.realmrunner.network.DataFileManager;
 import org.prelle.realmrunner.network.MUDSession;
@@ -100,6 +103,9 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private TabPane sessionTabs;
 	private Tab tabPlay;
 	private Tab tabSettings;
+	private SessionSettingsView sessionSettingsView;
+	private Tab tabTriggers;
+	private TriggerEditorView triggerEditorView;
 	private Tab tabMXP;
 	private Tab tabMSSP;
 	private MSSPView msspView;
@@ -159,10 +165,21 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 
 	private transient MUDSession session;
 	private Consumer<MSSPInfo> msspListener;
+	private AbstractConfig defaultConfig;
+	private Consumer<Config> configSaveHandler;
 
 	//-------------------------------------------------------------------
 	public void setMSSPListener(Consumer<MSSPInfo> listener) {
 		this.msspListener = listener;
+	}
+
+	//-------------------------------------------------------------------
+	public void setConfigHandlers(AbstractConfig defaults, Consumer<Config> onSave) {
+		this.defaultConfig = defaults;
+		this.configSaveHandler = onSave;
+		if (sessionSettingsView != null) {
+			sessionSettingsView.setOnSave(onSave);
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -325,7 +342,12 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		tabPlay.getStyleClass().addAll("session-tab", "dense");
 		
 		// Settings tab
-		tabSettings = new Tab("Settings", new Label("TO Do"));
+		sessionSettingsView = new SessionSettingsView();
+		tabSettings = new Tab("Settings", sessionSettingsView);
+
+		// Triggers tab
+		triggerEditorView = new TriggerEditorView();
+		tabTriggers = new Tab("Triggers", triggerEditorView);
 		
 		// MXP tab
 		TextArea mxpArea = new TextArea();
@@ -341,7 +363,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		tabDebug = new Tab("Debug", debugView);
 		tabDebug.setOnSelectionChanged(_ -> debugView.setShowing(tabDebug.isSelected()));
 		
-		sessionTabs.getTabs().addAll(tabPlay, tabSettings, tabDebug);
+		sessionTabs.getTabs().addAll(tabPlay, tabTriggers, tabSettings, tabDebug);
 		sessionTabs.setMaxHeight(Double.MAX_VALUE);
 		VBox.setVgrow(sessionTabs, Priority.ALWAYS);
 		
@@ -352,12 +374,63 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private void initInteractivity() {
 		scroll.vvalueProperty().bind(historyPane.heightProperty());
 		// Clickable OSC 8 hyperlinks (also created from MXP links)
-		console.setLinkHandler(new MUDLinkController(console.getLinkOwner(), this::sendInput, this::setInputLine));
+		MUDLinkController linkController = new MUDLinkController(console.getLinkOwner(), this::sendInput, this::setInputLine);
+		linkController.setTriggerDisableHandler(this::disableTriggerFromLink);
+		console.setLinkHandler(linkController);
+		console.setWriteTriggerHandler(this::openTriggerEditorWithSample);
 		tfInput.setOnAction(_ -> {
         	logger.log(Level.INFO, "Typed {0}", tfInput.getText());
         	sendInput(tfInput.getText());
         	tfInput.clear();
         });
+	}
+
+	//-------------------------------------------------------------------
+	private void disableTriggerFromLink(org.prelle.realmrunner.feature.trigger.TriggerScope scope, String ruleId) {
+		if (session == null || session.getTriggerEngine() == null) {
+			return;
+		}
+		var updatedOpt = session.getTriggerEngine().setRuleEnabled(scope, ruleId, false);
+		if (updatedOpt.isEmpty()) {
+			return;
+		}
+		var updated = updatedOpt.get();
+		try {
+			if (scope == org.prelle.realmrunner.feature.trigger.TriggerScope.WORLD) {
+				org.prelle.realmrunner.feature.trigger.TriggerStore.saveWorldTriggers(
+						session.getWorld(),
+						session.getTriggerEngine().getRules(scope));
+			} else if (session.getAccountLogin() != null) {
+				org.prelle.realmrunner.feature.trigger.TriggerStore.saveAccountTriggers(
+						session.getWorld(),
+						session.getAccountLogin(),
+						session.getTriggerEngine().getRules(scope));
+			}
+		} catch (java.io.IOException e) {
+			logger.log(Level.WARNING, "Failed persisting disabled trigger {0}: {1}", updated.displayName(), e.getMessage());
+		}
+		if (console != null) {
+			console.writeToTerminal("\u001b[95mTrigger " + updated.displayName() + " disabled\u001b[0m\r\n");
+		}
+		Runnable refreshUi = () -> triggerEditorView.updateRuleEnabledState(scope, ruleId, false);
+		if (Platform.isFxApplicationThread()) {
+			refreshUi.run();
+		} else {
+			Platform.runLater(refreshUi);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void openTriggerEditorWithSample(String sampleText) {
+		Runnable open = () -> {
+			sessionTabs.getSelectionModel().select(tabTriggers);
+			triggerEditorView.openNewTriggerWithSample(sampleText);
+		};
+		if (Platform.isFxApplicationThread()) {
+			open.run();
+		} else {
+			Platform.runLater(open);
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -433,6 +506,15 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		
 		showMXPDefinitions(value.getMXPDefinitions());
 		debugView.setRecorder(value.getRecorder());
+		Runnable bindViews = () -> {
+			triggerEditorView.bindSession(value);
+			sessionSettingsView.bindSession(value, value.getConfig(), defaultConfig, configSaveHandler);
+		};
+		if (Platform.isFxApplicationThread()) {
+			bindViews.run();
+		} else {
+			Platform.runLater(bindViews);
+		}
 
 		if (frameManager != null) {
 			frameManager.setSessionHandlers(

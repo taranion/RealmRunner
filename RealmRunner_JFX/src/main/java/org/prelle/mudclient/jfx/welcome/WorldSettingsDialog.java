@@ -26,11 +26,15 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TabPane.TabClosingPolicy;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
@@ -62,6 +66,13 @@ public class WorldSettingsDialog extends Stage {
 	private TextField tfHost;
 	private TextField tfPort;
 	private TextField tfSubproto;
+	private CheckBox cbLocalEcho;
+	private CheckBox cbDisableMXP;
+	private CheckBox cbMissingGA;
+	private CheckBox cbSendCRBeforeLF;
+	private CheckBox cbServerLayout;
+	private CheckBox cbIgnoreControl;
+	private TextField tfDataDir;
 	private final VBox accountRowsBox = new VBox(8);
 	private final List<AccountRow> accountRows = new ArrayList<>();
 	private final Label lbError = new Label();
@@ -82,7 +93,15 @@ public class WorldSettingsDialog extends Stage {
 		header.setAlignment(Pos.CENTER_LEFT);
 
 		Node connectionSection = createConnectionSection();
+		Node terminalSection = createTerminalSection();
 		Node accountsSection = createAccountsSection();
+
+		Tab tabAccounts = new Tab(Localization.getString("settings.section.accounts"), accountsSection);
+		Tab tabTerminal = new Tab(Localization.getString("settings.section.terminal"), terminalSection);
+		TabPane settingsTabs = new TabPane(tabAccounts, tabTerminal);
+		settingsTabs.setTabClosingPolicy(TabClosingPolicy.UNAVAILABLE);
+		settingsTabs.getStyleClass().add("dense");
+		VBox.setVgrow(settingsTabs, Priority.ALWAYS);
 
 		lbError.getStyleClass().add("settings-error");
 		lbError.setWrapText(true);
@@ -103,12 +122,11 @@ public class WorldSettingsDialog extends Stage {
 		HBox footer = new HBox(10, spacer, btnCancel, btnSave);
 		footer.setAlignment(Pos.CENTER_RIGHT);
 
-		VBox root = new VBox(16, header, new Separator(), connectionSection, new Separator(), accountsSection, lbError, footer);
+		VBox root = new VBox(14, header, new Separator(), connectionSection, settingsTabs, lbError, footer);
 		root.setPadding(new Insets(20));
 		root.getStyleClass().add("app-layout");
-		VBox.setVgrow(accountsSection, Priority.ALWAYS);
 
-		Scene scene = new Scene(root, 600, 560);
+		Scene scene = new Scene(root, 620, 560);
 		applyTheme(scene, root, owner);
 		scene.setOnKeyPressed(ev -> {
 			if (ev.getCode() == KeyCode.ESCAPE) {
@@ -116,8 +134,8 @@ public class WorldSettingsDialog extends Stage {
 			}
 		});
 		setScene(scene);
-		setMinWidth(520);
-		setMinHeight(460);
+		setMinWidth(540);
+		setMinHeight(480);
 	}
 
 	//-------------------------------------------------------------------
@@ -176,10 +194,53 @@ public class WorldSettingsDialog extends Stage {
 	}
 
 	//-------------------------------------------------------------------
-	private Node createAccountsSection() {
-		Label lbSection = new Label(Localization.getString("settings.section.accounts"));
-		lbSection.getStyleClass().add(Styles.TITLE_4);
+	private Node createTerminalSection() {
+		Config cfg = world.config();
+		cbLocalEcho = new CheckBox(Localization.getString("settings.terminal.localEcho"));
+		cbLocalEcho.setSelected(cfg.getLocalEcho() == null || cfg.getLocalEcho());
 
+		cbDisableMXP = new CheckBox(Localization.getString("settings.terminal.disableMXP"));
+		cbDisableMXP.setSelected(Boolean.TRUE.equals(cfg.getDisableMXP()));
+
+		cbMissingGA = new CheckBox(Localization.getString("settings.terminal.missingGA"));
+		cbMissingGA.setSelected(Boolean.TRUE.equals(cfg.getMissingGAWorkaround()));
+
+		cbSendCRBeforeLF = new CheckBox(Localization.getString("settings.terminal.sendCRBeforeLF"));
+		cbSendCRBeforeLF.setSelected(Boolean.TRUE.equals(cfg.getSendCRbeforeLF()));
+
+		cbServerLayout = new CheckBox(Localization.getString("settings.terminal.serverLayout"));
+		cbServerLayout.setSelected(Boolean.TRUE.equals(cfg.getServerLayoutControl()));
+
+		cbIgnoreControl = new CheckBox(Localization.getString("settings.terminal.ignoreControl"));
+		cbIgnoreControl.setSelected(Boolean.TRUE.equals(cfg.getIgnoreControlCodesFromTerminal()));
+
+		tfDataDir = new TextField(cfg.getDataDir() != null ? cfg.getDataDir() : "");
+		tfDataDir.setPromptText(Localization.getString("settings.terminal.dataDir.prompt"));
+
+		GridPane grid = new GridPane();
+		grid.setHgap(16);
+		grid.setVgap(8);
+
+		grid.add(cbLocalEcho, 0, 0);
+		grid.add(cbDisableMXP, 1, 0);
+		grid.add(cbMissingGA, 0, 1);
+		grid.add(cbSendCRBeforeLF, 1, 1);
+		grid.add(cbServerLayout, 0, 2);
+		grid.add(cbIgnoreControl, 1, 2);
+
+		GridPane dirRow = new GridPane();
+		dirRow.setHgap(10);
+		dirRow.add(new Label(Localization.getString("settings.terminal.dataDir")), 0, 0);
+		dirRow.add(tfDataDir, 1, 0);
+		GridPane.setHgrow(tfDataDir, Priority.ALWAYS);
+
+		VBox section = new VBox(10, grid, dirRow);
+		section.setPadding(new Insets(12, 4, 4, 4));
+		return section;
+	}
+
+	//-------------------------------------------------------------------
+	private Node createAccountsSection() {
 		Button btnAdd = new Button("+ " + Localization.getString("settings.account.add"));
 		btnAdd.getStyleClass().addAll(Styles.BUTTON_OUTLINED, Styles.SMALL);
 		btnAdd.setOnAction(_ -> {
@@ -187,14 +248,13 @@ public class WorldSettingsDialog extends Stage {
 			row.tfLogin.requestFocus();
 		});
 
-		Region spacer = new Region();
-		HBox.setHgrow(spacer, Priority.ALWAYS);
-		HBox sectionHeader = new HBox(10, lbSection, spacer, btnAdd);
-		sectionHeader.setAlignment(Pos.CENTER_LEFT);
-
 		Label lbHint = new Label(Localization.getString("settings.accounts.hint"));
 		lbHint.getStyleClass().addAll("tile-meta");
 		lbHint.setWrapText(true);
+		HBox.setHgrow(lbHint, Priority.ALWAYS);
+
+		HBox topBar = new HBox(10, lbHint, btnAdd);
+		topBar.setAlignment(Pos.CENTER_LEFT);
 
 		for (WorldAccount acc : world.accounts()) {
 			addAccountRow(acc, false);
@@ -207,7 +267,8 @@ public class WorldSettingsDialog extends Stage {
 		scroll.getStyleClass().add("settings-accounts-scroll");
 		VBox.setVgrow(scroll, Priority.ALWAYS);
 
-		VBox section = new VBox(8, sectionHeader, lbHint, scroll);
+		VBox section = new VBox(8, topBar, scroll);
+		section.setPadding(new Insets(12, 4, 4, 4));
 		VBox.setVgrow(section, Priority.ALWAYS);
 		return section;
 	}
@@ -280,8 +341,15 @@ public class WorldSettingsDialog extends Stage {
 		cfg.setProtocol(proto);
 		cfg.setServerEncoding(world.config().getServerEncoding());
 		cfg.setDoesNotSendCR(world.config().getDoesNotSendCR());
-		cfg.setDisableMXP(world.config().getDisableMXP());
-		cfg.setDataDir(world.config().getDataDir());
+		cfg.setLocalEcho(cbLocalEcho.isSelected());
+		cfg.setDisableMXP(cbDisableMXP.isSelected());
+		cfg.setMissingGAWorkaround(cbMissingGA.isSelected());
+		cfg.setSendCRbeforeLF(cbSendCRBeforeLF.isSelected());
+		cfg.setServerLayoutControl(cbServerLayout.isSelected());
+		cfg.setIgnoreControlCodesFromTerminal(cbIgnoreControl.isSelected());
+		String dataDir = tfDataDir.getText() != null ? tfDataDir.getText().trim() : "";
+		cfg.setDataDir(dataDir.isEmpty() ? null : dataDir);
+		cfg.setEchoTrigger(world.config().getEchoTrigger());
 
 		if (proto == SessionProtocol.WEBSOCKET) {
 			if (!host.contains("://")) {

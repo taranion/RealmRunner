@@ -4,6 +4,7 @@ module org.prelle.mud.client.base {
 	exports org.prelle.realmrunner.link;
 	exports org.prelle.realmrunner.directory;
 	exports org.prelle.realmrunner.feature.translate;
+	exports org.prelle.realmrunner.feature.trigger;
 	exports org.prelle.realmrunner.feature.tts;
 	exports org.prelle.realmrunner.gmcp;
 	exports org.prelle.realmrunner.mapper;

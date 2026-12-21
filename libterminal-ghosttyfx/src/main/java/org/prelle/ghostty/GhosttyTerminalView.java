@@ -11,8 +11,15 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.DataFormat;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 
@@ -69,6 +76,9 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 
     /** Receives clicks on OSC 8 hyperlinks - if NULL, GhosttyFX opens them */
     private TerminalLinkHandler linkHandler;
+    /** Called when user chooses "Write Trigger" from the selection context menu */
+    private Consumer<String> writeTriggerHandler;
+    private ContextMenu selectionContextMenu;
     /** Last known mouse position, since GhosttyFX only reports the URI of clicked links */
     private double mouseScreenX, mouseScreenY;
 
@@ -184,21 +194,79 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 				linkHandler.linkHovered(osc8Target(link), mouseScreenX, mouseScreenY);
 			}
 		});
-		// Right click on a hyperlink opens its menu - and is not passed to the terminal
+		// Right click on a hyperlink opens its menu - otherwise if text is selected, show selection menu
 		widget.addEventFilter(MouseEvent.MOUSE_PRESSED, ev -> {
-			if (ev.getButton() != MouseButton.SECONDARY || linkHandler == null)
+			if (ev.getButton() != MouseButton.SECONDARY)
 				return;
-			String uri = osc8Target(widget.getHoveredLink());
+			if (selectionContextMenu != null && selectionContextMenu.isShowing()) {
+				selectionContextMenu.hide();
+			}
+			String uri = (linkHandler != null) ? osc8Target(widget.getHoveredLink()) : null;
 			if (uri != null) {
 				ev.consume();
 				linkHandler.linkMenuRequested(uri, ev.getScreenX(), ev.getScreenY());
+			} else if (writeTriggerHandler != null && widget.canCopySelection()) {
+				ev.consume();
+				showSelectionContextMenu(ev.getScreenX(), ev.getScreenY());
 			}
 		});
 		widget.addEventFilter(MouseEvent.MOUSE_RELEASED, ev -> {
-			if (ev.getButton() == MouseButton.SECONDARY && linkHandler != null && osc8Target(widget.getHoveredLink()) != null) {
+			if (ev.getButton() != MouseButton.SECONDARY)
+				return;
+			boolean onLink = linkHandler != null && osc8Target(widget.getHoveredLink()) != null;
+			boolean onSelection = writeTriggerHandler != null && widget.canCopySelection();
+			if (onLink || onSelection) {
 				ev.consume();
 			}
 		});
+	}
+
+	//-------------------------------------------------------------------
+	private void showSelectionContextMenu(double screenX, double screenY) {
+		ContextMenu menu = new ContextMenu();
+		MenuItem copyItem = new MenuItem("Copy");
+		copyItem.setOnAction(_ -> {
+			widget.copySelection();
+			menu.hide();
+		});
+		MenuItem triggerItem = new MenuItem("Write Trigger");
+		triggerItem.setOnAction(_ -> {
+			menu.hide();
+			String selected = readSelectedTextPreservingClipboard();
+			if (selected != null && !selected.isEmpty() && writeTriggerHandler != null) {
+				writeTriggerHandler.accept(selected);
+			}
+		});
+		menu.getItems().addAll(copyItem, triggerItem);
+		selectionContextMenu = menu;
+		menu.show(widget, screenX, screenY);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * GhosttyFX exposes {@link TerminalView#copySelection()} but no direct
+	 * {@code getSelectedText()} method, so snapshot and restore the clipboard
+	 * around the copy call.
+	 */
+	private String readSelectedTextPreservingClipboard() {
+		Clipboard clipboard = Clipboard.getSystemClipboard();
+		Map<DataFormat, Object> saved = new HashMap<>();
+		for (DataFormat format : clipboard.getContentTypes()) {
+			Object value = clipboard.getContent(format);
+			if (value != null) {
+				saved.put(format, value);
+			}
+		}
+		try {
+			if (!widget.copySelection()) {
+				return null;
+			}
+			return clipboard.getString();
+		} finally {
+			ClipboardContent restore = new ClipboardContent();
+			restore.putAll(saved);
+			clipboard.setContent(restore);
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -213,6 +281,15 @@ public class GhosttyTerminalView implements TerminalEmulator, Terminal {
 	 */
 	public void setLinkHandler(TerminalLinkHandler handler) {
 		this.linkHandler = handler;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @param handler Receives selected terminal text when the user picks
+	 *                "Write Trigger" from the context menu.
+	 */
+	public void setWriteTriggerHandler(Consumer<String> handler) {
+		this.writeTriggerHandler = handler;
 	}
 
 	//-------------------------------------------------------------------

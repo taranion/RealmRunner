@@ -126,8 +126,6 @@ public record KnownWorld(String name, Config config, Instant lastPlayed, int tim
 		merged.setWebsocketSubprotocol(override.websocketSubprotocol());
 		merged.setServerEncoding(base.getServerEncoding());
 		merged.setDoesNotSendCR(base.getDoesNotSendCR());
-		merged.setDisableMXP(base.getDisableMXP());
-		merged.setDataDir(base.getDataDir());
 		return merged;
 	}
 

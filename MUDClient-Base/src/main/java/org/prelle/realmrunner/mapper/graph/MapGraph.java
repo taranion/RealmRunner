@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Thread-safe graph container holding all known rooms, links, spatial indices,
@@ -19,6 +20,12 @@ public class MapGraph {
     /** Alternative room identifier to primary room id */
     private final Map<String, String> aliasIndex = new ConcurrentHashMap<>();
     private final List<MapGraphListener> listeners = new CopyOnWriteArrayList<>();
+    /**
+     * Monotonic counter bumped on structural/topology mutations (rooms, exits,
+     * merges, flips, slices), but NOT when a solver applies computed coordinates.
+     * Allows background constraint layout runs to detect and discard stale results.
+     */
+    private final AtomicLong layoutGeneration = new AtomicLong();
 
     private volatile String currentRoomId;
     private volatile String zoneId;
@@ -91,11 +98,17 @@ public class MapGraph {
     }
 
     //-------------------------------------------------------------------
+    public long getLayoutGeneration() {
+        return layoutGeneration.get();
+    }
+
+    //-------------------------------------------------------------------
     /**
      * Mirror all rooms at the X axis, after the Y direction of server
      * coordinates turned out to be the other way round
      */
     public synchronized void flipY() {
+        layoutGeneration.incrementAndGet();
         serverYSign = -serverYSign;
         spatialIndex.clear();
         for (RoomNode room : rooms.values()) {
@@ -118,6 +131,7 @@ public class MapGraph {
      */
     public synchronized void moveRoom(RoomNode room, Coord3D coord) {
         if (room == null) return;
+        layoutGeneration.incrementAndGet();
         Coord3D old = room.getCoord();
         if (old != null) {
             spatialIndex.remove(old, room.getId());
@@ -134,7 +148,26 @@ public class MapGraph {
      * {@code spatialIndex} consistent and notifying listeners once per changed room.
      */
     public synchronized void applyCoordinates(Map<RoomNode, Coord3D> newCoords) {
-        if (newCoords == null || newCoords.isEmpty()) return;
+        applyCoordinatesInternal(newCoords, null);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Atomically apply new coordinates only if {@link #getLayoutGeneration()}
+     * still equals {@code expectedGeneration} (and the graph is not server-laid-out).
+     *
+     * @return {@code true} if the coordinates were applied, {@code false} if stale/skipped
+     */
+    public synchronized boolean applyCoordinatesIfGenerationMatches(Map<RoomNode, Coord3D> newCoords, long expectedGeneration) {
+        return applyCoordinatesInternal(newCoords, expectedGeneration);
+    }
+
+    //-------------------------------------------------------------------
+    private boolean applyCoordinatesInternal(Map<RoomNode, Coord3D> newCoords, Long expectedGeneration) {
+        if (newCoords == null || newCoords.isEmpty()) return false;
+        if (expectedGeneration != null && (serverLayout || layoutGeneration.get() != expectedGeneration)) {
+            return false;
+        }
         List<RoomNode> changed = new ArrayList<>();
         for (Map.Entry<RoomNode, Coord3D> entry : newCoords.entrySet()) {
             RoomNode room = entry.getKey();
@@ -160,6 +193,7 @@ public class MapGraph {
         for (RoomNode room : changed) {
             fireRoomUpdated(room);
         }
+        return true;
     }
 
     //-------------------------------------------------------------------
@@ -205,6 +239,7 @@ public class MapGraph {
         }
 
         if (toShift.isEmpty()) return false;
+        layoutGeneration.incrementAndGet();
 
         // Remove all old keys first so shifted rooms cannot collide in spatialIndex
         for (RoomNode room : toShift) {
@@ -317,6 +352,7 @@ public class MapGraph {
      */
     public synchronized void mergeInto(RoomNode keep, RoomNode drop) {
         if (keep == null || drop == null || keep == drop) return;
+        layoutGeneration.incrementAndGet();
         String dropId = drop.getId();
         boolean wasCurrent = dropId.equals(currentRoomId);
         removeRoom(dropId);
@@ -438,6 +474,7 @@ public class MapGraph {
     //-------------------------------------------------------------------
     public void upsertRoom(RoomNode room) {
         if (room == null || room.getId() == null) return;
+        layoutGeneration.incrementAndGet();
 
         RoomNode existing = rooms.put(room.getId(), room);
         if (existing != null && existing.getCoord() != null && !existing.getCoord().equals(room.getCoord())) {
@@ -463,6 +500,7 @@ public class MapGraph {
 
         RoomNode fromRoom = rooms.get(link.getFromRoomId());
         if (fromRoom != null) {
+            layoutGeneration.incrementAndGet();
             fromRoom.addExit(link);
             fireRoomUpdated(fromRoom);
         }
@@ -474,6 +512,7 @@ public class MapGraph {
                 Direction opposite = link.getDirection().opposite();
                 ExitLink reciprocal = toRoom.getExit(opposite);
                 if (reciprocal == null) {
+                    layoutGeneration.incrementAndGet();
                     reciprocal = new ExitLink(toRoom.getId(), fromRoom != null ? fromRoom.getId() : link.getFromRoomId(), opposite);
                     reciprocal.setBidirectional(true);
                     reciprocal.setDoorState(link.getDoorState());
@@ -490,6 +529,7 @@ public class MapGraph {
         if (roomId == null) return null;
         RoomNode removed = rooms.remove(roomId);
         if (removed != null) {
+            layoutGeneration.incrementAndGet();
             if (removed.getCoord() != null) {
                 spatialIndex.remove(removed.getCoord(), roomId);
             }
@@ -504,6 +544,7 @@ public class MapGraph {
 
     //-------------------------------------------------------------------
     public void clear() {
+        layoutGeneration.incrementAndGet();
         rooms.clear();
         spatialIndex.clear();
         aliasIndex.clear();

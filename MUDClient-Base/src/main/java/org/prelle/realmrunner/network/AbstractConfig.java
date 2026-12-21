@@ -42,6 +42,14 @@ public class AbstractConfig {
 	private Boolean ignoreControlCodesFromTerminal;
 	
 	private Boolean disableMXP;
+	/**
+	 * If TRUE, print "Trigger &lt;name&gt; matched" to the terminal whenever a trigger fires.
+	 */
+	private Boolean echoTrigger;
+	/**
+	 * Enables or disables the trigger engine (defaults to TRUE when null).
+	 */
+	private Boolean triggersEnabled;
 
 	//-------------------------------------------------------------------
 	public AbstractConfig() {
@@ -50,6 +58,8 @@ public class AbstractConfig {
 
 	//-------------------------------------------------------------------
 	public AbstractConfig(AbstractConfig copy) {
+		this.dataDir = copy.dataDir;
+		this.disableMXP = copy.disableMXP;
 		this.ignoreControlCodesFromTerminal = copy.ignoreControlCodesFromTerminal;
 		this.localEcho = copy.localEcho;
 		this.missingGAWorkaround = copy.missingGAWorkaround;
@@ -57,10 +67,22 @@ public class AbstractConfig {
 		this.sendCRbeforeLF = copy.sendCRbeforeLF;
 		this.serverLayoutControl = copy.serverLayoutControl;
 		this.sound = copy.sound;
+		this.echoTrigger = copy.echoTrigger;
+		this.triggersEnabled = copy.triggersEnabled;
 	}
 
 	//-------------------------------------------------------------------
 	public boolean isMXPEnabled() {
 		return disableMXP == null || !disableMXP;
+	}
+
+	//-------------------------------------------------------------------
+	public boolean isEchoTriggerEnabled() {
+		return Boolean.TRUE.equals(echoTrigger);
+	}
+
+	//-------------------------------------------------------------------
+	public boolean isTriggersEnabled() {
+		return triggersEnabled == null || triggersEnabled;
 	}
 }

@@ -11,6 +11,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.chocosolver.solver.Model;
 import org.chocosolver.solver.Solution;
@@ -54,6 +58,24 @@ public class ConstraintGraphLayout {
     private static final int WEIGHT_INSIDE_BOTH = 4;
     private static final int WEIGHT_INSIDE_ONE = 2;
     private static final int WEIGHT_OUTDOOR = 1;
+
+    private static final ExecutorService RELAYOUT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "MapLayoutSolver");
+        t.setDaemon(true);
+        t.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+        return t;
+    });
+
+    private static final Object SCHEDULER_LOCK = new Object();
+    private static final Map<MapGraph, Map<Integer, LayoutTask>> ACTIVE_TASKS = new WeakHashMap<>();
+
+    private static final class LayoutTask {
+        boolean pending;
+        boolean force;
+        boolean checkNeedsRelayout;
+        long timeoutMs;
+        final CompletableFuture<Boolean> future = new CompletableFuture<>();
+    }
 
     private record NormalizedEdge(int u, int v, Direction dir, boolean reciprocal, int weight) {
         boolean isHorizontal() {
@@ -274,11 +296,13 @@ public class ConstraintGraphLayout {
                 if ((maxX - minX + 1) > mn.width() || (maxY - minY + 1) > mn.height()) {
                     return true;
                 }
-                for (int w = 0; w < rooms.size(); w++) {
-                    if (macros.macroOf()[w] == macros.macroOf()[members[0]]) continue;
-                    Coord3D c = rooms.get(w).getCoord();
-                    if (c.x() >= minX && c.x() <= maxX && c.y() >= minY && c.y() <= maxY) {
-                        return true;
+                if (members.length == mn.width() * mn.height()) {
+                    for (int w = 0; w < rooms.size(); w++) {
+                        if (macros.macroOf()[w] == macros.macroOf()[members[0]]) continue;
+                        Coord3D c = rooms.get(w).getCoord();
+                        if (c.x() >= minX && c.x() <= maxX && c.y() >= minY && c.y() <= maxY) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -320,6 +344,163 @@ public class ConstraintGraphLayout {
 
     //-------------------------------------------------------------------
     /**
+     * Schedule an asynchronous, coalesced overlap/relayout check and Choco solve
+     * for {@code z} on the dedicated background {@code MapLayoutSolver} thread.
+     * Returns immediately without blocking event processing.
+     *
+     * @param checkNeedsRelayout If {@code true}, also trigger a solve when topology changed and edges/clusters are misaligned
+     * @return A future completing with {@code true} if a new layout was applied
+     */
+    public static CompletableFuture<Boolean> scheduleRelayoutLevel(MapGraph graph, int z, boolean checkNeedsRelayout) {
+        if (graph == null || graph.isServerLayout()) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return scheduleInternal(graph, z, false, checkNeedsRelayout, DEFAULT_TIMEOUT_MS);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Schedule an unconditional asynchronous relayout of {@code z} (e.g. manual Rebuild button)
+     * serialized on the same background solver thread as automatic relayouts.
+     */
+    public static CompletableFuture<Boolean> scheduleForceRelayoutLevel(MapGraph graph, int z) {
+        return scheduleForceRelayoutLevel(graph, z, DEFAULT_TIMEOUT_MS);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Schedule an unconditional asynchronous relayout of {@code z} with a custom timeout.
+     */
+    public static CompletableFuture<Boolean> scheduleForceRelayoutLevel(MapGraph graph, int z, long timeoutMs) {
+        if (graph == null || graph.isServerLayout()) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return scheduleInternal(graph, z, true, true, timeoutMs);
+    }
+
+    //-------------------------------------------------------------------
+    /**
+     * Wait until no background relayout tasks are pending or running for {@code graph}.
+     * Intended primarily for deterministic unit tests and shutdown hooks.
+     *
+     * @return {@code true} if the graph became idle before {@code timeoutMs} elapsed
+     */
+    public static boolean awaitPendingRelayouts(MapGraph graph, long timeoutMs) throws InterruptedException {
+        if (graph == null) return true;
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        synchronized (SCHEDULER_LOCK) {
+            while (true) {
+                Map<Integer, LayoutTask> byZ = ACTIVE_TASKS.get(graph);
+                if (byZ == null || byZ.isEmpty()) {
+                    return true;
+                }
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0L) {
+                    return false;
+                }
+                SCHEDULER_LOCK.wait(remaining);
+            }
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private static CompletableFuture<Boolean> scheduleInternal(
+            MapGraph graph, int z, boolean force, boolean checkNeedsRelayout, long timeoutMs) {
+        synchronized (SCHEDULER_LOCK) {
+            Map<Integer, LayoutTask> byZ = ACTIVE_TASKS.computeIfAbsent(graph, _ -> new HashMap<>());
+            LayoutTask task = byZ.get(z);
+            if (task != null) {
+                task.pending = true;
+                task.force |= force;
+                task.checkNeedsRelayout |= checkNeedsRelayout;
+                task.timeoutMs = Math.max(task.timeoutMs, timeoutMs);
+                return task.future;
+            }
+            task = new LayoutTask();
+            task.pending = true;
+            task.force = force;
+            task.checkNeedsRelayout = checkNeedsRelayout;
+            task.timeoutMs = timeoutMs;
+            byZ.put(z, task);
+            final LayoutTask scheduled = task;
+            RELAYOUT_EXECUTOR.execute(() -> runLayoutTask(graph, z, scheduled));
+            return scheduled.future;
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private static void runLayoutTask(MapGraph graph, int z, LayoutTask task) {
+        boolean anyApplied = false;
+        Throwable error = null;
+        try {
+            while (true) {
+                boolean force;
+                boolean checkNeedsRelayout;
+                long timeoutMs;
+                synchronized (SCHEDULER_LOCK) {
+                    if (!task.pending) {
+                        break;
+                    }
+                    task.pending = false;
+                    force = task.force;
+                    checkNeedsRelayout = task.checkNeedsRelayout;
+                    timeoutMs = task.timeoutMs;
+                    task.force = false;
+                    task.checkNeedsRelayout = false;
+                }
+
+                if (graph.isServerLayout()) {
+                    continue;
+                }
+
+                long genBefore = graph.getLayoutGeneration();
+                boolean shouldSolve = force
+                        || hasOverlapOnLevel(graph, z)
+                        || (checkNeedsRelayout && needsRelayout(graph, z));
+                if (!shouldSolve) {
+                    continue;
+                }
+
+                boolean applied = relayoutLevelInternal(graph, z, timeoutMs, genBefore);
+                if (applied) {
+                    anyApplied = true;
+                } else if (graph.getLayoutGeneration() != genBefore) {
+                    // Graph mutated while solving: discard stale result and re-solve once on latest snapshot
+                    logger.log(Level.DEBUG,
+                            "Discarded stale Choco layout on zone {0} level {1} (gen {2} -> {3}); re-queuing",
+                            graph.getZoneId(), z, genBefore, graph.getLayoutGeneration());
+                    synchronized (SCHEDULER_LOCK) {
+                        task.pending = true;
+                        task.force |= force;
+                        task.checkNeedsRelayout |= checkNeedsRelayout;
+                        task.timeoutMs = Math.max(task.timeoutMs, timeoutMs);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            error = t;
+            logger.log(Level.WARNING, "Async Choco layout failed for zone " + graph.getZoneId() + " level " + z, t);
+        } finally {
+            synchronized (SCHEDULER_LOCK) {
+                Map<Integer, LayoutTask> byZ = ACTIVE_TASKS.get(graph);
+                if (byZ != null) {
+                    byZ.remove(z, task);
+                    if (byZ.isEmpty()) {
+                        ACTIVE_TASKS.remove(graph);
+                    }
+                }
+                SCHEDULER_LOCK.notifyAll();
+            }
+            if (error != null) {
+                task.future.completeExceptionally(error);
+            } else {
+                task.future.complete(anyApplied);
+            }
+        }
+    }
+
+    //-------------------------------------------------------------------
+    /**
      * Re-layout a single Z-level of {@code graph} using the default timeout.
      *
      * @return {@code true} if a valid layout was found and applied
@@ -336,6 +517,11 @@ public class ConstraintGraphLayout {
      * @return {@code true} if a valid layout was found and applied
      */
     public static boolean relayoutLevel(MapGraph graph, int z, long timeoutMs) {
+        return relayoutLevelInternal(graph, z, timeoutMs, null);
+    }
+
+    //-------------------------------------------------------------------
+    private static boolean relayoutLevelInternal(MapGraph graph, int z, long timeoutMs, Long expectedGeneration) {
         if (graph == null) return false;
         if (graph.isServerLayout()) {
             logger.log(Level.INFO, "Skipping Choco layout on zone {0} level {1}: layout is provided by server/MMP",
@@ -380,8 +566,7 @@ public class ConstraintGraphLayout {
                 logger.log(Level.INFO,
                         "Choco strict layout solved zone {0} level {1}: {2} rooms ({3} macro-nodes, {4} X-groups, {5} Y-groups, {6} relaxed edges) in {7} ms",
                         graph.getZoneId(), z, n, macros.nodes().size(), partition.numX(), partition.numY(), partition.relaxedEdges().size(), dt);
-                applySolution(graph, z, data.rooms(), solved[0], solved[1]);
-                return true;
+                return applySolution(graph, z, data.rooms(), solved[0], solved[1], expectedGeneration);
             }
             activePartition = partition;
             hasOneWay = hasOneWayInStrict;
@@ -410,8 +595,7 @@ public class ConstraintGraphLayout {
                 logger.log(Level.INFO,
                         "Choco strict(one-way-soft) layout solved zone {0} level {1}: {2} rooms ({3} macro-nodes, {4} X-groups, {5} Y-groups, {6} relaxed edges) in {7} ms",
                         graph.getZoneId(), z, n, macros.nodes().size(), bidirPartition.numX(), bidirPartition.numY(), bidirPartition.relaxedEdges().size(), dt);
-                applySolution(graph, z, data.rooms(), solved[0], solved[1]);
-                return true;
+                return applySolution(graph, z, data.rooms(), solved[0], solved[1], expectedGeneration);
             }
             activePartition = bidirPartition;
             strict = bidir;
@@ -432,8 +616,7 @@ public class ConstraintGraphLayout {
             logger.log(Level.INFO,
                     "Choco strict(soft-node-edge) layout solved zone {0} level {1}: {2} rooms ({3} macro-nodes, {4} X-groups, {5} Y-groups, {6} relaxed edges) in {7} ms",
                     graph.getZoneId(), z, n, macros.nodes().size(), activePartition.numX(), activePartition.numY(), activePartition.relaxedEdges().size(), dt);
-            applySolution(graph, z, data.rooms(), solved[0], solved[1]);
-            return true;
+            return applySolution(graph, z, data.rooms(), solved[0], solved[1], expectedGeneration);
         }
 
         // Tier 3: last-resort full relaxed fallback
@@ -452,8 +635,7 @@ public class ConstraintGraphLayout {
 
         logger.log(Level.INFO, "Choco relaxed layout solved zone {0} level {1} in {2} ms",
                 graph.getZoneId(), z, System.currentTimeMillis() - t0);
-        applySolution(graph, z, data.rooms(), solved[0], solved[1]);
-        return true;
+        return applySolution(graph, z, data.rooms(), solved[0], solved[1], expectedGeneration);
     }
 
     //-------------------------------------------------------------------
@@ -988,7 +1170,7 @@ public class ConstraintGraphLayout {
             y[i] = (oy[i] == 0) ? yGroup[gy[i]] : model.intOffsetView(yGroup[gy[i]], oy[i]);
         }
 
-        // 1. Hard constraint: no macro-node rectangle overlap
+        // 1. Hard constraint: no overlap on occupied cells (single box for solid macros, 1x1 cells for non-solid)
         IntVar[] mx = new IntVar[mCount];
         IntVar[] my = new IntVar[mCount];
         IntVar[] mxRight = new IntVar[mCount];
@@ -999,6 +1181,12 @@ public class ConstraintGraphLayout {
         int[] mAnchorGy = new int[mCount];
         int[] mTopOx = new int[mCount];
         int[] mTopOy = new int[mCount];
+        boolean[] isSolidMacro = new boolean[mCount];
+        List<IntVar> diffX = new ArrayList<>(n);
+        List<IntVar> diffY = new ArrayList<>(n);
+        List<IntVar> diffW = new ArrayList<>(n);
+        List<IntVar> diffH = new ArrayList<>(n);
+        IntVar one = model.intVar(1);
         for (int m = 0; m < mCount; m++) {
             MacroNode mn = macroList.get(m);
             int a = mn.roomIndices()[0];
@@ -1008,14 +1196,33 @@ public class ConstraintGraphLayout {
             mAnchorGy[m] = gy[a];
             mTopOx[m] = topOx;
             mTopOy[m] = topOy;
+            isSolidMacro[m] = (mn.roomIndices().length == mn.width() * mn.height());
             mx[m] = (topOx == 0) ? xGroup[gx[a]] : model.intOffsetView(xGroup[gx[a]], topOx);
             my[m] = (topOy == 0) ? yGroup[gy[a]] : model.intOffsetView(yGroup[gy[a]], topOy);
             mxRight[m] = (mn.width() == 1) ? mx[m] : model.intOffsetView(xGroup[gx[a]], topOx + mn.width() - 1);
             myBottom[m] = (mn.height() == 1) ? my[m] : model.intOffsetView(yGroup[gy[a]], topOy + mn.height() - 1);
             mw[m] = model.intVar(mn.width());
             mh[m] = model.intVar(mn.height());
+            if (isSolidMacro[m]) {
+                diffX.add(mx[m]);
+                diffY.add(my[m]);
+                diffW.add(mw[m]);
+                diffH.add(mh[m]);
+            } else {
+                for (int w : mn.roomIndices()) {
+                    diffX.add(x[w]);
+                    diffY.add(y[w]);
+                    diffW.add(one);
+                    diffH.add(one);
+                }
+            }
         }
-        model.diffN(mx, my, mw, mh, true).post();
+        model.diffN(
+                diffX.toArray(new IntVar[0]),
+                diffY.toArray(new IntVar[0]),
+                diffW.toArray(new IntVar[0]),
+                diffH.toArray(new IntVar[0]),
+                true).post();
 
         // Break translation symmetry
         IntVar minX = model.intVar("minX", 0, maxX);
@@ -1029,7 +1236,7 @@ public class ConstraintGraphLayout {
         List<Integer> costWeights = new ArrayList<>();
         int maxDist = maxX + maxY;
 
-        // 2. Strict direction constraints + edge lengths + macro-rectangle non-overlap
+        // 2. Strict direction constraints + edge lengths + occupied-cell/solid-macro non-overlap
         for (NormalizedEdge e : p.strictEdges()) {
             IntVar xu = x[e.u()];
             IntVar yu = y[e.u()];
@@ -1047,61 +1254,30 @@ public class ConstraintGraphLayout {
                     costTerms.add(len);
                     costWeights.add(e.weight());
 
-                    // Node-edge non-overlap against every other macro-node rectangle
+                    // Node-edge non-overlap against every other solid macro rectangle or occupied 1x1 cell
                     for (int m = 0; m < mCount; m++) {
                         if (m == mu || m == mv) continue;
                         MacroNode mn = macroList.get(m);
-                        // Skip macros strictly separated from edge's X-span on the same X-group
-                        if (mn.width() == 1 && mAnchorGx[m] == gx[e.u()] && mTopOx[m] == ox[e.u()]) continue;
-                        if (mn.width() == 1 && mAnchorGx[m] == gx[e.v()] && mTopOx[m] == ox[e.v()]) continue;
-
-                        boolean sameYGroup = (mAnchorGy[m] == gy[e.u()]);
-                        if (sameYGroup) {
-                            boolean yOverlaps = (mTopOy[m] <= oy[e.u()]) && (mTopOy[m] + mn.height() - 1 >= oy[e.u()]);
-                            if (!yOverlaps) continue;
-                            if (hardNodeEdge) {
-                                model.or(
-                                        model.arithm(mxRight[m], "<", xu),
-                                        model.arithm(mx[m], ">", xv)
-                                ).post();
-                            } else {
-                                BoolVar hit = model.and(
-                                        model.arithm(mxRight[m], ">=", xu),
-                                        model.arithm(mx[m], "<=", xv)
-                                ).reify();
-                                costTerms.add(hit);
-                                costWeights.add(SOFT_NODE_EDGE_PENALTY);
-                            }
-                        } else if (hardNodeEdge) {
-                            if (mn.height() == 1) {
-                                model.or(
-                                        model.arithm(my[m], "!=", yu),
-                                        model.arithm(mxRight[m], "<", xu),
-                                        model.arithm(mx[m], ">", xv)
-                                ).post();
-                            } else {
-                                model.or(
-                                        model.arithm(my[m], ">", yu),
-                                        model.arithm(myBottom[m], "<", yu),
-                                        model.arithm(mxRight[m], "<", xu),
-                                        model.arithm(mx[m], ">", xv)
-                                ).post();
-                            }
+                        if (isSolidMacro[m]) {
+                            addEastBlockConstraint(
+                                    model, hardNodeEdge, xu, yu, xv,
+                                    gx[e.u()], ox[e.u()], gy[e.u()], oy[e.u()],
+                                    gx[e.v()], ox[e.v()],
+                                    mx[m], mxRight[m], my[m], myBottom[m],
+                                    mn.width(), mn.height(),
+                                    mAnchorGx[m], mAnchorGy[m], mTopOx[m], mTopOy[m],
+                                    costTerms, costWeights);
                         } else {
-                            BoolVar hit = (mn.height() == 1)
-                                    ? model.and(
-                                            model.arithm(my[m], "=", yu),
-                                            model.arithm(mxRight[m], ">=", xu),
-                                            model.arithm(mx[m], "<=", xv)
-                                    ).reify()
-                                    : model.and(
-                                            model.arithm(my[m], "<=", yu),
-                                            model.arithm(myBottom[m], ">=", yu),
-                                            model.arithm(mxRight[m], ">=", xu),
-                                            model.arithm(mx[m], "<=", xv)
-                                    ).reify();
-                            costTerms.add(hit);
-                            costWeights.add(SOFT_NODE_EDGE_PENALTY);
+                            for (int w : mn.roomIndices()) {
+                                addEastBlockConstraint(
+                                        model, hardNodeEdge, xu, yu, xv,
+                                        gx[e.u()], ox[e.u()], gy[e.u()], oy[e.u()],
+                                        gx[e.v()], ox[e.v()],
+                                        x[w], x[w], y[w], y[w],
+                                        1, 1,
+                                        gx[w], gy[w], ox[w], oy[w],
+                                        costTerms, costWeights);
+                            }
                         }
                     }
                 }
@@ -1116,56 +1292,26 @@ public class ConstraintGraphLayout {
                     for (int m = 0; m < mCount; m++) {
                         if (m == mu || m == mv) continue;
                         MacroNode mn = macroList.get(m);
-                        if (mn.height() == 1 && mAnchorGy[m] == gy[e.u()] && mTopOy[m] == oy[e.u()]) continue;
-                        if (mn.height() == 1 && mAnchorGy[m] == gy[e.v()] && mTopOy[m] == oy[e.v()]) continue;
-
-                        boolean sameXGroup = (mAnchorGx[m] == gx[e.u()]);
-                        if (sameXGroup) {
-                            boolean xOverlaps = (mTopOx[m] <= ox[e.u()]) && (mTopOx[m] + mn.width() - 1 >= ox[e.u()]);
-                            if (!xOverlaps) continue;
-                            if (hardNodeEdge) {
-                                model.or(
-                                        model.arithm(myBottom[m], "<", yu),
-                                        model.arithm(my[m], ">", yv)
-                                ).post();
-                            } else {
-                                BoolVar hit = model.and(
-                                        model.arithm(myBottom[m], ">=", yu),
-                                        model.arithm(my[m], "<=", yv)
-                                ).reify();
-                                costTerms.add(hit);
-                                costWeights.add(SOFT_NODE_EDGE_PENALTY);
-                            }
-                        } else if (hardNodeEdge) {
-                            if (mn.width() == 1) {
-                                model.or(
-                                        model.arithm(mx[m], "!=", xu),
-                                        model.arithm(myBottom[m], "<", yu),
-                                        model.arithm(my[m], ">", yv)
-                                ).post();
-                            } else {
-                                model.or(
-                                        model.arithm(mx[m], ">", xu),
-                                        model.arithm(mxRight[m], "<", xu),
-                                        model.arithm(myBottom[m], "<", yu),
-                                        model.arithm(my[m], ">", yv)
-                                ).post();
-                            }
+                        if (isSolidMacro[m]) {
+                            addSouthBlockConstraint(
+                                    model, hardNodeEdge, xu, yu, yv,
+                                    gx[e.u()], ox[e.u()], gy[e.u()], oy[e.u()],
+                                    gy[e.v()], oy[e.v()],
+                                    mx[m], mxRight[m], my[m], myBottom[m],
+                                    mn.width(), mn.height(),
+                                    mAnchorGx[m], mAnchorGy[m], mTopOx[m], mTopOy[m],
+                                    costTerms, costWeights);
                         } else {
-                            BoolVar hit = (mn.width() == 1)
-                                    ? model.and(
-                                            model.arithm(mx[m], "=", xu),
-                                            model.arithm(myBottom[m], ">=", yu),
-                                            model.arithm(my[m], "<=", yv)
-                                    ).reify()
-                                    : model.and(
-                                            model.arithm(mx[m], "<=", xu),
-                                            model.arithm(mxRight[m], ">=", xu),
-                                            model.arithm(myBottom[m], ">=", yu),
-                                            model.arithm(my[m], "<=", yv)
-                                    ).reify();
-                            costTerms.add(hit);
-                            costWeights.add(SOFT_NODE_EDGE_PENALTY);
+                            for (int w : mn.roomIndices()) {
+                                addSouthBlockConstraint(
+                                        model, hardNodeEdge, xu, yu, yv,
+                                        gx[e.u()], ox[e.u()], gy[e.u()], oy[e.u()],
+                                        gy[e.v()], oy[e.v()],
+                                        x[w], x[w], y[w], y[w],
+                                        1, 1,
+                                        gx[w], gy[w], ox[w], oy[w],
+                                        costTerms, costWeights);
+                            }
                         }
                     }
                 }
@@ -1331,6 +1477,134 @@ public class ConstraintGraphLayout {
     }
 
     //-------------------------------------------------------------------
+    private static void addEastBlockConstraint(
+            Model model,
+            boolean hardNodeEdge,
+            IntVar xu, IntVar yu, IntVar xv,
+            int uGx, int uOx, int uGy, int uOy,
+            int vGx, int vOx,
+            IntVar boxX, IntVar boxXRight, IntVar boxY, IntVar boxYBottom,
+            int boxW, int boxH,
+            int boxGx, int boxGy, int boxOx, int boxOy,
+            List<IntVar> costTerms, List<Integer> costWeights) {
+        if (boxW == 1 && boxGx == uGx && boxOx == uOx) return;
+        if (boxW == 1 && boxGx == vGx && boxOx == vOx) return;
+
+        boolean sameYGroup = (boxGy == uGy);
+        if (sameYGroup) {
+            boolean yOverlaps = (boxOy <= uOy) && (boxOy + boxH - 1 >= uOy);
+            if (!yOverlaps) return;
+            if (hardNodeEdge) {
+                model.or(
+                        model.arithm(boxXRight, "<", xu),
+                        model.arithm(boxX, ">", xv)
+                ).post();
+            } else {
+                BoolVar hit = model.and(
+                        model.arithm(boxXRight, ">=", xu),
+                        model.arithm(boxX, "<=", xv)
+                ).reify();
+                costTerms.add(hit);
+                costWeights.add(SOFT_NODE_EDGE_PENALTY);
+            }
+        } else if (hardNodeEdge) {
+            if (boxH == 1) {
+                model.or(
+                        model.arithm(boxY, "!=", yu),
+                        model.arithm(boxXRight, "<", xu),
+                        model.arithm(boxX, ">", xv)
+                ).post();
+            } else {
+                model.or(
+                        model.arithm(boxY, ">", yu),
+                        model.arithm(boxYBottom, "<", yu),
+                        model.arithm(boxXRight, "<", xu),
+                        model.arithm(boxX, ">", xv)
+                ).post();
+            }
+        } else {
+            BoolVar hit = (boxH == 1)
+                    ? model.and(
+                            model.arithm(boxY, "=", yu),
+                            model.arithm(boxXRight, ">=", xu),
+                            model.arithm(boxX, "<=", xv)
+                    ).reify()
+                    : model.and(
+                            model.arithm(boxY, "<=", yu),
+                            model.arithm(boxYBottom, ">=", yu),
+                            model.arithm(boxXRight, ">=", xu),
+                            model.arithm(boxX, "<=", xv)
+                    ).reify();
+            costTerms.add(hit);
+            costWeights.add(SOFT_NODE_EDGE_PENALTY);
+        }
+    }
+
+    //-------------------------------------------------------------------
+    private static void addSouthBlockConstraint(
+            Model model,
+            boolean hardNodeEdge,
+            IntVar xu, IntVar yu, IntVar yv,
+            int uGx, int uOx, int uGy, int uOy,
+            int vGy, int vOy,
+            IntVar boxX, IntVar boxXRight, IntVar boxY, IntVar boxYBottom,
+            int boxW, int boxH,
+            int boxGx, int boxGy, int boxOx, int boxOy,
+            List<IntVar> costTerms, List<Integer> costWeights) {
+        if (boxH == 1 && boxGy == uGy && boxOy == uOy) return;
+        if (boxH == 1 && boxGy == vGy && boxOy == vOy) return;
+
+        boolean sameXGroup = (boxGx == uGx);
+        if (sameXGroup) {
+            boolean xOverlaps = (boxOx <= uOx) && (boxOx + boxW - 1 >= uOx);
+            if (!xOverlaps) return;
+            if (hardNodeEdge) {
+                model.or(
+                        model.arithm(boxYBottom, "<", yu),
+                        model.arithm(boxY, ">", yv)
+                ).post();
+            } else {
+                BoolVar hit = model.and(
+                        model.arithm(boxYBottom, ">=", yu),
+                        model.arithm(boxY, "<=", yv)
+                ).reify();
+                costTerms.add(hit);
+                costWeights.add(SOFT_NODE_EDGE_PENALTY);
+            }
+        } else if (hardNodeEdge) {
+            if (boxW == 1) {
+                model.or(
+                        model.arithm(boxX, "!=", xu),
+                        model.arithm(boxYBottom, "<", yu),
+                        model.arithm(boxY, ">", yv)
+                ).post();
+            } else {
+                model.or(
+                        model.arithm(boxX, ">", xu),
+                        model.arithm(boxXRight, "<", xu),
+                        model.arithm(boxYBottom, "<", yu),
+                        model.arithm(boxY, ">", yv)
+                ).post();
+            }
+        } else {
+            BoolVar hit = (boxW == 1)
+                    ? model.and(
+                            model.arithm(boxX, "=", xu),
+                            model.arithm(boxYBottom, ">=", yu),
+                            model.arithm(boxY, "<=", yv)
+                    ).reify()
+                    : model.and(
+                            model.arithm(boxX, "<=", xu),
+                            model.arithm(boxXRight, ">=", xu),
+                            model.arithm(boxYBottom, ">=", yu),
+                            model.arithm(boxY, "<=", yv)
+                    ).reify();
+            costTerms.add(hit);
+            costWeights.add(SOFT_NODE_EDGE_PENALTY);
+        }
+    }
+
+    //-------------------------------------------------------------------
     private static StrictModelResult optimize(
             Model model,
             IntVar[] decisionVars,
@@ -1353,7 +1627,9 @@ public class ConstraintGraphLayout {
 
         Solver solver = model.getSolver();
         solver.setSearch(Search.domOverWDegSearch(decisionVars));
-        solver.addRestarter(new Restarter(new LubyCutoff(50), new FailCounter(model, 50), 100, true));
+        if (decisionVars.length > 35) {
+            solver.addRestarter(new Restarter(new LubyCutoff(50), new FailCounter(model, 50), 100, true));
+        }
         solver.limitTime(timeoutMs + "ms");
 
         boolean[] found = { false };
@@ -1773,6 +2049,7 @@ public class ConstraintGraphLayout {
         int[] maxX = new int[mCount];
         int[] minY = new int[mCount];
         int[] maxY = new int[mCount];
+        boolean[] isSolid = new boolean[mCount];
         for (int m = 0; m < mCount; m++) {
             MacroNode mn = macroList.get(m);
             int a = mn.roomIndices()[0];
@@ -1780,19 +2057,19 @@ public class ConstraintGraphLayout {
             minY[m] = ys[a] - mn.relY()[0];
             maxX[m] = minX[m] + mn.width() - 1;
             maxY[m] = minY[m] + mn.height() - 1;
+            isSolid[m] = (mn.roomIndices().length == mn.width() * mn.height());
         }
 
-        // 1. Disjoint macro-node rectangles
-        for (int i = 0; i < mCount; i++) {
-            for (int j = i + 1; j < mCount; j++) {
-                if (minX[i] <= maxX[j] && maxX[i] >= minX[j]
-                        && minY[i] <= maxY[j] && maxY[i] >= minY[j]) {
+        // 1. Disjoint occupied 1x1 room cells
+        for (int i = 0; i < xs.length; i++) {
+            for (int j = i + 1; j < xs.length; j++) {
+                if (xs[i] == xs[j] && ys[i] == ys[j]) {
                     return false;
                 }
             }
         }
 
-        // 2. Exact strict directions & zero macro-rectangle node-edge overlaps
+        // 2. Exact strict directions & zero occupied-cell/solid-macro node-edge overlaps
         for (NormalizedEdge e : strict) {
             int xu = xs[e.u()], yu = ys[e.u()];
             int xv = xs[e.v()], yv = ys[e.v()];
@@ -1802,8 +2079,16 @@ public class ConstraintGraphLayout {
                     if (yu != yv || xv <= xu) return false;
                     for (int m = 0; m < mCount; m++) {
                         if (m == mu || m == mv) continue;
-                        if (minY[m] <= yu && maxY[m] >= yu && maxX[m] >= xu && minX[m] <= xv) {
-                            return false;
+                        if (isSolid[m]) {
+                            if (minY[m] <= yu && maxY[m] >= yu && maxX[m] >= xu && minX[m] <= xv) {
+                                return false;
+                            }
+                        } else {
+                            for (int w : macroList.get(m).roomIndices()) {
+                                if (ys[w] == yu && xs[w] >= xu && xs[w] <= xv) {
+                                    return false;
+                                }
+                            }
                         }
                     }
                 }
@@ -1811,8 +2096,16 @@ public class ConstraintGraphLayout {
                     if (xu != xv || yv <= yu) return false;
                     for (int m = 0; m < mCount; m++) {
                         if (m == mu || m == mv) continue;
-                        if (minX[m] <= xu && maxX[m] >= xu && maxY[m] >= yu && minY[m] <= yv) {
-                            return false;
+                        if (isSolid[m]) {
+                            if (minX[m] <= xu && maxX[m] >= xu && maxY[m] >= yu && minY[m] <= yv) {
+                                return false;
+                            }
+                        } else {
+                            for (int w : macroList.get(m).roomIndices()) {
+                                if (xs[w] == xu && ys[w] >= yu && ys[w] <= yv) {
+                                    return false;
+                                }
+                            }
                         }
                     }
                 }
@@ -1829,7 +2122,8 @@ public class ConstraintGraphLayout {
     }
 
     //-------------------------------------------------------------------
-    private static void applySolution(MapGraph graph, int z, List<RoomNode> rooms, int[] xs, int[] ys) {
+    private static boolean applySolution(
+            MapGraph graph, int z, List<RoomNode> rooms, int[] xs, int[] ys, Long expectedGeneration) {
         // Keep the current room (if on this level) or the first room at its previous coordinate
         int anchorIdx = 0;
         String currentId = graph.getCurrentRoomId();
@@ -1849,7 +2143,11 @@ public class ConstraintGraphLayout {
         for (int i = 0; i < rooms.size(); i++) {
             newCoords.put(rooms.get(i), new Coord3D(xs[i] + offsetX, ys[i] + offsetY, z));
         }
+        if (expectedGeneration != null) {
+            return graph.applyCoordinatesIfGenerationMatches(newCoords, expectedGeneration);
+        }
         graph.applyCoordinates(newCoords);
+        return true;
     }
 
     //-------------------------------------------------------------------

@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.prelle.realmrunner.mapper.graph.ConstraintGraphLayout;
 import org.prelle.realmrunner.mapper.graph.Coord3D;
@@ -103,43 +104,45 @@ public class MapView extends StackPane {
     private ChangeListener<MapGraph> popOutGraphSync;
     private final ChangeListener<Boolean> themeListener = (_, _, _) -> redraw();
 
-    private final MapGraphListener graphListener = new MapGraphListener() {
-        @Override
-        public void onRoomUpdated(RoomNode room) {
+    private final AtomicBoolean refreshPending = new AtomicBoolean();
+    private final AtomicBoolean recenterPending = new AtomicBoolean();
+
+    private void scheduleRefresh(boolean recenter) {
+        if (recenter) {
+            recenterPending.set(true);
+        }
+        if (refreshPending.compareAndSet(false, true)) {
             Platform.runLater(() -> {
-                if (room != null && room.isCurrent() && autoCenter.get()) {
-                    centerOnRoom(room);
+                boolean doRecenter = recenterPending.getAndSet(false);
+                refreshPending.set(false);
+                if (doRecenter && autoCenter.get()) {
+                    centerOnPlayer();
                 }
                 redraw();
                 updateHud();
             });
+        }
+    }
+
+    private final MapGraphListener graphListener = new MapGraphListener() {
+        @Override
+        public void onRoomUpdated(RoomNode room) {
+            scheduleRefresh(room != null && room.isCurrent());
         }
 
         @Override
         public void onCurrentRoomChanged(RoomNode previous, RoomNode current) {
-            Platform.runLater(() -> {
-                if (current != null && autoCenter.get()) {
-                    centerOnRoom(current);
-                }
-                redraw();
-                updateHud();
-            });
+            scheduleRefresh(current != null);
         }
 
         @Override
         public void onRoomRemoved(String roomId) {
-            Platform.runLater(() -> {
-                redraw();
-                updateHud();
-            });
+            scheduleRefresh(false);
         }
 
         @Override
         public void onGraphCleared() {
-            Platform.runLater(() -> {
-                redraw();
-                updateHud();
-            });
+            scheduleRefresh(false);
         }
     };
 
@@ -319,26 +322,22 @@ public class MapView extends StackPane {
         if (graph == null || graph.isEmpty() || graph.isServerLayout()) return;
         int z = currentZ.get();
         btnRebuild.setDisable(true);
-        Thread worker = new Thread(() -> {
-            try {
-                boolean updated = ConstraintGraphLayout.relayoutLevel(graph, z);
-                logger.log(Level.INFO, "Manual floor rebuild for zone {0} level {1}: {2}",
-                        graph.getZoneId(), z, updated ? "updated" : "skipped/unchanged");
-            } catch (Exception ex) {
+        ConstraintGraphLayout.scheduleForceRelayoutLevel(graph, z).whenComplete((updated, ex) -> {
+            if (ex != null) {
                 logger.log(Level.WARNING, "Manual floor rebuild failed for zone " + graph.getZoneId() + " level " + z, ex);
-            } finally {
-                Platform.runLater(() -> {
-                    btnRebuild.setDisable(false);
-                    if (autoCenter.get()) {
-                        centerOnPlayer();
-                    }
-                    redraw();
-                    updateHud();
-                });
+            } else {
+                logger.log(Level.INFO, "Manual floor rebuild for zone {0} level {1}: {2}",
+                        graph.getZoneId(), z, Boolean.TRUE.equals(updated) ? "updated" : "skipped/unchanged");
             }
-        }, "MapRelayout");
-        worker.setDaemon(true);
-        worker.start();
+            Platform.runLater(() -> {
+                btnRebuild.setDisable(false);
+                if (autoCenter.get()) {
+                    centerOnPlayer();
+                }
+                redraw();
+                updateHud();
+            });
+        });
     }
 
     //-------------------------------------------------------------------
