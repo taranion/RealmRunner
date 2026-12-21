@@ -103,9 +103,11 @@ jobs:
           echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build RealmRunner_JFX and reactor dependencies
+        shell: bash
         run: mvn -B -s settings.xml package -DskipTests -Dgpg.skip -pl RealmRunner_JFX -am
 
       - name: Create MSI installer
+        shell: bash
         run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@winMSI -Djpackage.appVersion=${{ steps.version.outputs.app }}
 
       - name: Upload MSI artifact
