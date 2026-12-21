@@ -22,13 +22,13 @@ jobs:
     - name: checkout sources
       uses: actions/checkout@v7
       
-      - name: setup-graalvm-ce
-        uses: graalvm/setup-graalvm@v1
-        with:
-          version: '27.0'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          native-image-job-reports: 'true'
+    - name: setup-graalvm-ce
+      uses: graalvm/setup-graalvm@v1
+      with:
+        version: '25.0'
+        distribution: 'graalvm'
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        native-image-job-reports: 'true'
 
      # Setup the Windows build environment
     - name: Add msbuild to PATH
@@ -39,13 +39,13 @@ jobs:
     - name: Get version (bash)
       continue-on-error: true
       shell: bash -l {0}
-      run: echo "RELEASE_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
+      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install ; mkdir artifacts
+      run: mvn -U -B -s settings.xml clean install -Dgpg.skip -pl '!RealmRunner_JFX' ; mkdir artifacts
 
-    - name: Compile GraphicMUD
-      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
+#    - name: Compile GraphicMUD
+#      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
 
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
@@ -91,13 +91,13 @@ jobs:
     - name: Get version (bash)
       continue-on-error: true
       shell: bash -l {0}
-      run: echo "RELEASE_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
+      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
       run: mvn -U -B -s settings.xml clean install ; mkdir artifacts
 
-    - name: Compile GraphicMUD
-      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
+#    - name: Compile GraphicMUD
+#      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
     - name: Compile CLI Interpreted MSI

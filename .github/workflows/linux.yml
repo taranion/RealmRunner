@@ -25,7 +25,7 @@ jobs:
     - name: setup-graalvm-ce
       uses: graalvm/setup-graalvm@v1
       with:
-        version: '27.0'
+        version: '25.0'
         distribution: 'graalvm'
         github-token: ${{ secrets.GITHUB_TOKEN }}
         native-image-job-reports: 'true'
@@ -39,7 +39,7 @@ jobs:
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ../settings.xml clean install -Dgpg.skip -DskipTests
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install -Dgpg.skip
+      run: mvn -U -B -s settings.xml clean install -Dgpg.skip -pl '!RealmRunner_JFX'
 
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package

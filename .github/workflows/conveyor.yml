@@ -34,7 +34,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          RAW=$(mvn -B -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
+          RAW=$(mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
           APP_VERSION="${RAW%%-*}"
           echo "raw=$RAW" >> "$GITHUB_OUTPUT"
           echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
