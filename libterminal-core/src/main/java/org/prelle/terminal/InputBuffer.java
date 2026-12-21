@@ -48,28 +48,15 @@ public class InputBuffer implements MUDEventProcessor {
 	}
 
 	//-------------------------------------------------------------------
-	private void enterPressed() {
-		history.add(0,text.toString());
+	private String enterPressed() {
+		String line = text.toString();
+		text.setLength(0);
+		history.add(0, line);
 		// Ensure history buffer doesn't exceed MAX_HISTORY
 		if (history.size() > MAX_HISTORY) {
 			history.removeLast(); // Remove the oldest entry
 		}
-		
-		// Eventually an input handler has been set
-//		String toSend = (inputHandler != null) ? inputHandler.onInputBufferLine(text.toString()) : text.toString();
-//		// Clear the buffer
-//		text.setLength(0);
-//		if (toSend != null) {
-//			logger.log(Level.INFO, "InputBuffer: sending to server: {0}", toSend);
-//			try {
-////				sink.write(new PrintableFragment(toSend).getRaw());
-////				sink.write(C0Code.CR.code());
-////				sink.flush();
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
-//		}
+		return line;
 	}
 	
 	//-------------------------------------------------------------------
@@ -77,15 +64,6 @@ public class InputBuffer implements MUDEventProcessor {
 		if (text.length() > 0) {
 			text.deleteCharAt(text.length() - 1);
 			logger.log(Level.INFO, "DEL: InputBuffer now: {0}", text);
-//			try {
-//				sink.write(new CursorBackward(2).getRaw());
-//				sink.write((int)' '); // Overwrite with space
-//				sink.write(new CursorBackward(1).getRaw());
-//				sink.flush();
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
 		}
 	}
 	
@@ -102,24 +80,28 @@ public class InputBuffer implements MUDEventProcessor {
 			}
 			baos.close();
 		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
+			logger.log(Level.ERROR, "Failed echoing delete", e);
 		}
 	}
 
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		logger.log(Level.INFO, "InputBuffer received event: {0}", event);
+		return List.of(event);
+	}
+
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
+		logger.log(Level.DEBUG, "InputBuffer send event: {0}", event);
 		// In raw mode, just pass on every event
-		if (mode==TerminalMode.RAW) {
+		if (mode == TerminalMode.RAW) {
 			return List.of(event);
 		}
-		
+
 		if (event instanceof ANSIEvent ansi) {
 			return switch (ansi.getFragment()) {
 			case PrintableFragment pf -> {
 				text.append(pf.getText());
-				logger.log(Level.INFO, "InputBuffer now: {0}", text);
+				logger.log(Level.DEBUG, "InputBuffer now: {0}", text);
 				if (echoListener != null) {
 					echoListener.accept(pf.getRaw());
 				}
@@ -127,28 +109,29 @@ public class InputBuffer implements MUDEventProcessor {
 			}
 			case C0Fragment c0 -> {
 				switch (c0.getCode()) {
-					case CR -> enterPressed();
-					case BS -> {
+					case CR, LF -> {
+						String line = enterPressed();
+						yield line.isEmpty()
+								? List.of(event)
+								: List.of(new ANSIEvent(new PrintableFragment(line)), event);
+					}
+					case BS, DEL -> {
 						deleteLast();
 						echoDelete();
+						yield List.of();
 					}
-					default -> logger.log(Level.INFO, "InputBuffer received unhandled C0 code: {0}", c0.getCode());
+					default -> {
+						logger.log(Level.DEBUG, "InputBuffer passing unhandled C0 code: {0}", c0.getCode());
+						yield List.of(event);
+					}
 				}
+			}
+			default -> {
+				logger.log(Level.DEBUG, "InputBuffer passing unhandled ANSI fragment: {0}", ansi.getFragment());
 				yield List.of(event);
 			}
-			default -> { 
-				logger.log(Level.INFO, "InputBuffer received unhandled ANSI fragment: {0}", ansi.getFragment());
-				yield List.of(event);
-				}
 			};
-		
 		}
-		return List.of(event);
-	}
-
-	@Override
-	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
 		return List.of(event);
 	}
 }

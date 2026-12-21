@@ -273,6 +273,5 @@ public class DataToTerminalInputStream extends InputStream implements MUDEventPr
 
 	@Override
 	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
-		return null;
+		return List.of(event);
 	}}

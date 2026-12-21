@@ -1,12 +1,5 @@
 package org.prelle.realmrunner.terminal;
 
-import static org.prelle.realmrunner.network.MainConfig.CONFIG_DIR;
-
-import java.io.ByteArrayOutputStream;
-import java.io.FileInputStream;
-import java.io.FileNotFoundException;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.lang.System.Logger;
@@ -16,1255 +9,768 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Map.Entry;
-import java.util.StringTokenizer;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.regex.Pattern;
 
-import org.prelle.ansi.AParsedElement;
-import org.prelle.ansi.C0Code;
-import org.prelle.ansi.C0Fragment;
-import org.prelle.ansi.PrintableFragment;
-import org.prelle.ansi.TerminalCapabilities;
-import org.prelle.ansi.commands.CursorPosition;
-import org.prelle.ansi.commands.EraseInDisplay;
-import org.prelle.ansi.commands.EraseInLine;
-import org.prelle.ansi.commands.LeftRightMarginMode;
-import org.prelle.ansi.commands.SelectGraphicRendition;
-import org.prelle.ansi.commands.SelectGraphicRendition.Meaning;
-import org.prelle.ansi.commands.SetLeftAndRightMargin;
-import org.prelle.ansi.commands.SetTopAndBottomMargin;
-import org.prelle.mud4j.gmcp.Char.Stats;
-import org.prelle.mud4j.gmcp.Char.Vitals;
-import org.prelle.mud4j.gmcp.Room.RoomInfo;
-import org.prelle.mud4j.gmcp.beip.BeipTilemapData;
-import org.prelle.mud4j.gmcp.beip.BeipTilemapDef;
-import org.prelle.mud4j.gmcp.beip.BeipTilemapInfo;
-import org.prelle.mudansi.OutputFormatter.ANSIOutputConfig;
-import org.prelle.mudansi.UIGridFormat;
-import org.prelle.mudansi.UIGridFormat.AreaDefinition;
-import org.prelle.mxp.MXPEndTag;
-import org.prelle.mxp.MXPSingleTag;
-import org.prelle.mxp.MXPStartTag;
 import org.prelle.realmrunner.network.Config;
+import org.prelle.realmrunner.network.ConfigStorage;
 import org.prelle.realmrunner.network.DataFileManager;
-import org.prelle.realmrunner.network.LineBufferListener;
+import org.prelle.realmrunner.network.JavaSoundManager;
 import org.prelle.realmrunner.network.MUDSession;
-import org.prelle.realmrunner.network.MUDSessionGMCPListener;
 import org.prelle.realmrunner.network.MainConfig;
-import org.prelle.realmrunner.network.SessionConfig;
 import org.prelle.realmrunner.network.SoundManager;
 import org.prelle.terminal.TerminalEmulator;
-import org.yaml.snakeyaml.DumperOptions;
-import org.yaml.snakeyaml.TypeDescription;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.introspector.Property;
-import org.yaml.snakeyaml.nodes.NodeTuple;
-import org.yaml.snakeyaml.nodes.Tag;
-import org.yaml.snakeyaml.representer.Representer;
+import org.prelle.terminal.TerminalMode;
+import org.prelle.terminal.console.NativeConsoleFactory;
+import org.prelle.terminal.console.UnixConsoleFFM;
+import org.prelle.terminal.console.WindowsConsoleFFM;
 
 import com.graphicmud.GMLoggerFinder;
-import com.graphicmud.symbol.SymbolSet;
-import com.graphicmud.symbol.TileGraphicService;
-
 
 /**
- *
+ * Multi-session ANSI terminal frontend for RealmRunner.
+ * <p>
+ * Supports client-managed layout with reserved regions (session/status bar,
+ * room/entities/map sidebar, scroll area, input line) as well as optional
+ * server-controlled full-screen GUI mode via {@code serverLayoutControl}.
  */
-public class MUDClientTerminal implements LineBufferListener,
-	MUDSessionGMCPListener  {
+public class MUDClientTerminal {
 
-	private enum OSType {
-	    Windows, MacOS, Linux, Other
-	  };
+	private static final Pattern ANSI_PATTERN = Pattern.compile("\u001B\\[[;?0-9]*[A-Za-z]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)");
+	private static final int SIDEBAR_WIDTH = 28;
+	private static final int MIN_WIDTH_FOR_SIDEBAR = 100;
 
-	private static Logger logger ;
-	private final static String AREA_ROOMDESC = "RoomDesc";
+	private static Logger logger;
 
-	private OSType detectedOS;
-	private MainConfig mainConfig;
-	private Config activeConfig;
-	private MUDSession session;
-	private TerminalCapabilities capabilities;
-	private TerminalEmulator console;
-	private Charset charset = StandardCharsets.US_ASCII;
-	private UIGridFormat format;
-	private SoundManager sound;
-	private TileGraphicService graphic;
+	private final MainConfig mainConfig;
+	private final Path configDir;
+	private final TerminalEmulator console;
+	@SuppressWarnings("unused")
+	private final SoundManager sound;
+	private final Charset[] encodings;
 
-	private Timer timer;
-	private TimerTask updateNAWSTask;
-	private int terminalWidth, terminalHeight;
-	private ANSIOutputConfig terminalConfig;
+	private final List<SessionEntry> sessions = new CopyOnWriteArrayList<>();
+	private volatile int activeIndex = -1;
+	private volatile boolean running = true;
+	private volatile int termWidth = 80;
+	private volatile int termHeight = 24;
+	private final StringBuilder inputBuffer = new StringBuilder();
+	private final List<String> systemMessages = new CopyOnWriteArrayList<>();
+	private final CountDownLatch shutdownLatch = new CountDownLatch(1);
+	private final Object renderLock = new Object();
 
-
-	private Map<String, BeipTilemapDef> mapsByID = new HashMap<>();
-	private Map<String, SymbolSet> setsByID = new HashMap<>();
-
-//	//-------------------------------------------------------------------
-//	public static void main(String[] args) throws Exception {
-//		System.setProperty("app.name", "RealmRunner");
-//		if (args.length==2) {
-//			String host = args[0];
-//			int    port = Integer.parseInt(args[1]);
-//			new MUDClientTerminal(null, host, port);
-//		} else if (args.length>0) {
-//			new MUDClientTerminal(args[0], null, 0);
-//		} else {
-//			new MUDClientTerminal(null, null, 0);
-//		}
-//	}
-//
-//	//-------------------------------------------------------------------
-//	public MUDClientTerminal(String world, String server, int port) throws Exception {
-//		setupLogging();
-//		logger.log(Level.INFO, "----------------------------------------------------\r\n");
-//		readConfig();
-//		logger.log(Level.DEBUG, "Configure file manager");
-//		DataFileManager.configure(mainConfig);
-//		sound = new JavaSoundManager();
-//
-//		AbstractConfig activeConfig = mainConfig;
-//		if (world!=null) {
-//			if (mainConfig.getWorld().containsKey(world))
-//				activeConfig = mainConfig.getWorld().get(world);
-//			else
-//				System.err.println("Unknown world '"+world+"'");
-//		} else if (server!=null) {
-//			activeConfig = new Config();
-//			((Config)activeConfig).setServer(server);
-//			((Config)activeConfig).setPort(port);
-//			((Config)activeConfig).setDataDir("dynamic");
-//			world = "dynamic";
-//		}
-//
-//		getOperatingSystemType();
-//		if (detectedOS==OSType.Windows) {
-//			logger.log(Level.INFO, "Create a windows console");
-//			console = new WindowsConsoleFFM();
-//			charset = console.getEncodings()[1];
-//		} else if (detectedOS==OSType.Linux) {
-//			logger.log(Level.INFO, "Create a unix console");
-//			console = new UnixConsoleFFM();
-//			charset = console.getEncodings()[1];
-//		} else if (detectedOS==OSType.MacOS) {
-//			logger.log(Level.INFO, "Create a unix console on Mac");
-//			console = new UnixConsoleFFM();
-//			charset = console.getEncodings()[1];
-//		} else {
-//			System.err.println("No supported OS type: "+System.getProperty("os.name"));
-//			System.exit(1);
-//		}
-//		logger.log(Level.DEBUG, "Console is {0} with charset {1}",console.getClass().getSimpleName(), charset);
-//		setupTimer();
-//		int[] size = console.getConsoleSize();
-//		logger.log(Level.DEBUG, "size is "+Arrays.toString(size));
-//		terminalHeight = size[1];
-//		terminalWidth  = size[0];
-//		terminalConfig = ANSIOutputConfig.builder()
-//				.useDECDoubleChars(true)
-//				.width(terminalWidth)
-//				.build();
-//
-//		console.getInputStream().setLoggingListener( (type,text) -> logger.log(Level.DEBUG, "CONSOLE <-- {0} = {1}", type,text));
-//		console.getOutputStream().setLoggingListener( (type,text) -> {if (!"PRINT".equals(type)) logger.log(Level.DEBUG, "CONSOLE --> {0} = {1}", type,text);});
-//		console.setLocalEchoActive(false);
-//		console.setMode(TerminalMode.RAW);
-//		readFromConsole = new ReadFromConsoleTask(console, activeConfig, (LineBufferListener)this);
-//
-//		Thread readFromTerminal = new Thread(readFromConsole, "FromConsole");
-//		readFromTerminal.start();
-//
-//		console.getOutputStream().write(new SetConformanceLevel(OperatingLevel.LEVEL4_VT520, true));
-//		readFromConsole.setForwardMode(false);
-//		this.capabilities = new TerminalCapabilities();
-//		learnTerminal(readFromConsole);
-//
-////		DynamicallyRedefinableCharacterSet decdld = new DynamicallyRedefinableCharacterSet(
-////				1,1,DynamicallyRedefinableCharacterSet.Erase.ALL_MATCHING_WIDTH_RENDITION,0,0,TextOrFullCell.FULL_CELL,0,0,
-////				"???owYn||~ywo??/?IRJaVNn^NVbJRI");
-////		console.getOutputStream().write(decdld);
-////		console.getOutputStream().write( '!');
-//////		console.getOutputStream().write(new EscapeSequenceFragment("{ ", '@', "SCS0", org.prelle.ansi.Level.VT200));
-////		console.getOutputStream().write(new DesignateCharacterSet(0, "P"));
-////		console.getOutputStream().write( '!');
-////		console.getOutputStream().write(new C0Fragment(C0Code.SI));
-////		console.getOutputStream().write( '!');
-////
-////		console.getOutputStream().write(new Sixel(0, BackgroundMode.TRANSPARENT, List.of(
-////				new RasterAttribute(1,1,20,20),
-////				new SpecifyColor(0,2,100,0,0),
-////				new SpecifyColor(1,2,0,0,100),
-////				new SpecifyColor(2,2,0,100,0),
-////				new UseColor(1),
-////				new SixelData("~~@@vv@@~~@@~~$"),
-////				new UseColor(2),
-////				new SixelData("??}}GG}}??}}??"),
-////				new NewLine(),
-////				new Repeat(14,'@')
-////				)));
-////		console.getOutputStream().write("\r\r\n");
-////
-////		console.getOutputStream().flush();
-////		System.exit(1);
-//		setupInterface();
-//		logger.log(Level.DEBUG, "---Interface all set up ---- now connect --------------------------");
-////		console.setLocalEchoActive(true);
-////		console.setMode(TerminalMode.LINE_MODE);
-//		readFromConsole.setForwardMode(true);
-//
-//		/*
-//		 * Prepare telnet connection
-//		 */
-//		//GMCPManager.registerPackage(new ClientMediaPackage()); // Already in MUDSession
-//		GMCPManager.registerPackage(new ClientPackage());
-//		GMCPManager.registerPackage(new RoomPackage());
-//		GMCPManager.registerPackage(new CorePackage());
-//		GMCPManager.registerPackage(new CharPackage());
-//		GMCPManager.registerPackage(new BeipTilemapPackage());
-//
-//		try {
-//
-//			SessionConfigBuilder builder = SessionConfig.builder();
-//			if (activeConfig instanceof Config) {
-//				builder.server( ((Config)activeConfig).getServer());
-//				builder.port  ( ((Config)activeConfig).getPort());
-//				builder.login ( ((Config)activeConfig).getLogin());
-//				builder.passwd( ((Config)activeConfig).getPassword());
-//
-//				DataFileManager.setActiveMUD(world, (Config)activeConfig);
-//
-//			} else {
-//				builder.server("localhost").port(4000);
-//			}
-//			SessionConfig config = builder.build();
-//			logger.log(Level.INFO, "Starting the session");
-////			setupSession(config, activeConfig);
-//		} catch (Exception e) {
-//			PrintStream pout = new PrintStream(console.getOutputStream());
-//			pout.append("Failed to connect: "+e);
-//			pout.flush();
-//		}
-//	}
-
-	//-------------------------------------------------------------------
-	private OSType getOperatingSystemType() {
-	    if (detectedOS == null) {
-	      String OS = System.getProperty("os.name", "generic").toLowerCase(Locale.ENGLISH);
-	      if ((OS.indexOf("mac") >= 0) || (OS.indexOf("darwin") >= 0)) {
-	        detectedOS = OSType.MacOS;
-	      } else if (OS.indexOf("win") >= 0) {
-	        detectedOS = OSType.Windows;
-	      } else if (OS.indexOf("nux") >= 0) {
-	        detectedOS = OSType.Linux;
-	      } else {
-	        detectedOS = OSType.Other;
-	      }
-	    }
-	    return detectedOS;
-	 }
-
-	//-------------------------------------------------------------------
-	private void setupLogging() {
-		String homeDir = System.getProperty("user.home", "/tmp");
-		CONFIG_DIR = (detectedOS==OSType.Windows) ?
-				Paths.get(homeDir, "realmrunner")
-				:
-				Paths.get(homeDir, ".realmrunner");
-
-//		System.out.println("LOGFILE: "+RRLogger.LOGFILE);
-		try {
-			Files.createDirectories(MainConfig.CONFIG_DIR);
-			Path LOGFILE = CONFIG_DIR.resolve("logfile.txt");
-			try {
-				GMLoggerFinder.LOGWRITER = new PrintWriter(new FileWriter(LOGFILE.toFile()));
-				GMLoggerFinder.loadConfig();
-			} catch (IOException e) {
-				e.printStackTrace();
-				System.exit(1);
-			}
-		} catch (IOException e) {e.printStackTrace();}
-		logger = System.getLogger("mud.client");
+	private record SessionEntry(String name, URI target, Config config, MUDSession session,
+			VirtualSessionTerminal terminal, MUDSessionUserInterfaceCLI ui) {
+		boolean isServerLayoutControl() {
+			return Boolean.TRUE.equals(config != null ? config.getServerLayoutControl() : null);
+		}
 	}
 
 	//-------------------------------------------------------------------
-	public void readConfig() throws FileNotFoundException {
-		DumperOptions options = new DumperOptions();
-        options.setIndent(2);
-        options.setPrettyFlow(true);
-        // Fix below - additional configuration
-        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
+	public static void main(String[] args) throws Exception {
+		System.setProperty("app.name", "RealmRunner");
+		Path configDir = ConfigStorage.getDefaultConfigDir();
+		setupLogging(configDir);
+		logger = System.getLogger("mud.client.cli");
 
-		Representer representer = new Representer(options) {
-		    @Override
-		    protected NodeTuple representJavaBeanProperty(Object javaBean, Property property, Object propertyValue,Tag customTag) {
-		        // if value of property is null, ignore it.
-		        if (propertyValue == null) {
-		            return null;
-		        }
-		        else {
-		            return super.representJavaBeanProperty(javaBean, property, propertyValue, customTag);
-		        }
-		    }
-		};
-		representer.addClassTag(MainConfig.class, Tag.MAP);
+		MUDClientTerminal client = new MUDClientTerminal(configDir, args);
+		client.awaitShutdown();
+	}
 
-		// Reading
-		TypeDescription configDesc = new TypeDescription(Charset.class);
-
-
-		Yaml yaml = new Yaml(representer);
-		Path configFile = CONFIG_DIR.resolve("config.yml");
-		System.out.println("CONFIG : "+configFile.toAbsolutePath());
-		logger.log(Level.DEBUG, "Try to read config from {0}",configFile.toAbsolutePath());
+	//-------------------------------------------------------------------
+	private static void setupLogging(Path configDir) {
 		try {
-			if (!Files.exists(configFile)) {
-				Files.createDirectories(configFile.getParent());
-				Files.createFile(configFile);
-			}
-			mainConfig = (Files.exists(configFile))?yaml.loadAs(new FileReader(configFile.toFile()), MainConfig.class):(new MainConfig());
-			if (mainConfig==null) {
-				logger.log(Level.INFO, "Config exists, but is empty");
-				mainConfig = new MainConfig();
-				FileWriter out = new FileWriter(configFile.toFile());
-				yaml.dump(mainConfig, out);
-				out.flush();
+			Files.createDirectories(configDir);
+			Path logFile = configDir.resolve("cli.log");
+			GMLoggerFinder.LOGWRITER = new PrintWriter(Files.newBufferedWriter(logFile, StandardCharsets.UTF_8), true);
+		} catch (IOException e) {
+			// Fallback silently so terminal output stays clean
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public MUDClientTerminal(Path configDir, String[] args) {
+		this.configDir = configDir;
+		this.mainConfig = ConfigStorage.loadMainConfig(configDir);
+		try {
+			DataFileManager.configure(mainConfig);
+		} catch (IOException e) {
+			logger.log(Level.WARNING, "Failed configuring DataFileManager: {0}", e.getMessage());
+		}
+
+		// JLayer + javax.sound SoundManager required for CLI audio
+		this.sound = new JavaSoundManager();
+
+		this.console = NativeConsoleFactory.create();
+		this.encodings = console.getEncodings();
+		try {
+			int[] size = console.getConsoleSize();
+			if (size[0] > 0 && size[1] > 0) {
+				termWidth = size[0];
+				termHeight = size[1];
 			}
 		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-			System.err.println("Failed accessing or creating config at "+configFile);
-			System.exit(1);
+			logger.log(Level.DEBUG, "Initial console size check failed: {0}", e.getMessage());
+		}
+
+		console.setMode(TerminalMode.RAW);
+		console.setLocalEchoActive(false);
+		console.addConsoleSizeListener(this::onTerminalResized);
+		attachRawInputListener();
+		console.start();
+
+		addSystemMessage("RealmRunner CLI ready. Type #help for commands, #worlds to list configured worlds.");
+		handleStartupArgs(args);
+		redrawAll();
+	}
+
+	//-------------------------------------------------------------------
+	private void attachRawInputListener() {
+		if (console instanceof UnixConsoleFFM unix) {
+			unix.setRawInputListener(this::handleRawInput);
+		} else if (console instanceof WindowsConsoleFFM win) {
+			win.setRawInputListener(this::handleRawInput);
 		}
 	}
 
 	//-------------------------------------------------------------------
-	private void saveConfig() {
-		DumperOptions options = new DumperOptions();
-        options.setIndent(2);
-        options.setPrettyFlow(true);
-        // Fix below - additional configuration
-        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
-
-		Representer representer = new Representer(options) {
-		    @Override
-		    protected NodeTuple representJavaBeanProperty(Object javaBean, Property property, Object propertyValue,Tag customTag) {
-		        // if value of property is null, ignore it.
-		        if (propertyValue == null) {
-		            return null;
-		        }
-		        else {
-		            return super.representJavaBeanProperty(javaBean, property, propertyValue, customTag);
-		        }
-		    }
-		};
-		representer.addClassTag(MainConfig.class, Tag.MAP);
-
-		Yaml yaml = new Yaml(representer);
-		Path configFile = CONFIG_DIR.resolve("config.yml");
-		try {
-			FileWriter out = new FileWriter(configFile.toFile());
-			yaml.dump(mainConfig, out);
-			out.flush();
-			logger.log(Level.INFO, "Wrote config to {0}", configFile.toAbsolutePath());
-		} catch (IOException e) {
-			// TODO Auto-generated catch block
-			e.printStackTrace();
-		}
-	}
-
-//	//-------------------------------------------------------------------
-//	private void learnTerminal(ReadFromConsoleTask readTask) {
-//		logger.log(Level.DEBUG, "ENTER: learnTerminal");
-//		Charset[] encodings = console.getEncodings();
-//		logger.log(Level.INFO, "Encoding: Input={0}  Output={1}", encodings[0], encodings[1]);
-//		this.charset = encodings[1];
-//
-//
-//		ANSIOutputStream out = session.getOutputStream();
-//		CapabilityDetector detector = new CapabilityDetector(out);
-//		readTask.setWhenNotForwarding( frag -> {
-//			try {
-//				detector.process(frag);
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
-//		});
-//		try {
-//			capabilities = detector.performCheck(terminalWidth, terminalHeight);
-//			ByteArrayOutputStream baos = new ByteArrayOutputStream();
-//			capabilities.report(new ANSIOutputStream(baos));
-//			logger.log(Level.INFO, baos.toString(StandardCharsets.UTF_8));
-//			capabilities.report(new ANSIOutputStream(System.out));
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-//		logger.log(Level.DEBUG, "LEAVE: learnTerminal");
-//
-//	}
-
-	//-------------------------------------------------------------------
-	private void installShutdown() {
-
-		// What to do on shutdown
-		Thread onShutdown = new Thread(() -> {
-			logger.log(Level.WARNING, "Shutting down");
-			System.err.println("Shutting down");
-			if (session!=null) {
-				logger.log(Level.INFO, "Closing MUD session");
-				session.close();
-			}
-			// Resetting terminal
-//			ANSIOutputStream out = console.getOutputStream();
-//			logger.log(Level.INFO, "Resetting console");
-//			try {
-//				AreaControls.setLeftAndRightMargins(out, 1, 200);
-//				DisplayControl.setLeftRightMarginMode(out, ModeState.RESET);
-//				AreaControls.setTopAndBottomMargins(out, 1, 200);
-//				CursorControls.enableCursor(out, true);
-//				AreaControls.clearScreen(out);
-//				out.flush();
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
-//			out.reset();
-		});
-		Runtime.getRuntime().addShutdownHook(onShutdown);
-
-	}
-
-	//-------------------------------------------------------------------
-	private void setupSession(SessionConfig config, Config activeConfig) throws IOException, InterruptedException {
-		session = MUDSession.builder()
-//				.withTerminal(console)
-//				.setCharset(charset)
-//				.setClientConfig(activeConfig)
-//				.setConfig(config)
-				.build();
-////		session = new MUDSession(config, console.getConsoleSize(), charset);
-////		session.getSocket().setOptionListener(WellKnownTelnetOptions.MUSHCLIENT, (AardwolfMushclientListener)this);
-////		session.getSocket().setOptionListener(WellKnownTelnetOptions.MSP, sound);
-////		session.setGmcpListener(this);
-//		readFromConsole.setForwardTo(session.getSocket());
-//
-//		Charset useCharset = charset;
-//		if (activeConfig.getServerEncoding()!=null)
-//			useCharset = Charset.forName(activeConfig.getServerEncoding());
-//
-//		if ((activeConfig instanceof Config)  &&((Config)activeConfig).getServerEncoding()!=null) {
-//			console.getInputStream().setEncoding(useCharset);
-//		}
-//
-//		logger.log(Level.INFO, "Read from MUD with charset {0}", useCharset);
-//		ReadFromMUDTask readTask = new ReadFromMUDTask(session.getSocket(), console.getOutputStream(), activeConfig, useCharset);
-//		readTask.setControlSequenceFilter( frag -> filterFragmentFromMUD(frag));
-//		session.getStreamToMUD().setLoggingListener( (type,text) -> {if (!"PRINT".equals(type)) logger.log(Level.INFO, "MUD --> {0} = {1}", type,text);});
-//		Thread readThread = new Thread(readTask);
-//		readThread.start();
-//
-//		if (config.getLogin()!=null) {
-//			session.getStreamToMUD().write( (config.getLogin()+"\r\n").getBytes(StandardCharsets.UTF_8));
-//			if (config.getPasswd()!=null) {
-//				session.getStreamToMUD().write( (config.getPasswd()+"\r\n").getBytes(StandardCharsets.UTF_8));
-//			}
-//		}
-	}
-
-	//-------------------------------------------------------------------
-	private void setupTimer() {
-//		console.addConsoleSizeListener( size -> {
-//			logger.log(Level.DEBUG, "Window size changed");
-//			if (capabilities!=null)
-//				setupInterface();
-////			format.setSize(terminalWidth, terminalHeight);
-////			format.recreate();
-//			if (session!=null) {
-//				try {
-//					session.sendWindowSizeUpdate(size[0], size[1]);
-//				} catch (IOException e) {
-//					// TODO Auto-generated catch block
-//					e.printStackTrace();
-//				}
-//				sendNAWS();
-//			}
-//		});
-//		
-////		updateNAWSTask = new TimerTask() {
-////			public void run() {
-////				try {
-////					int[] size = console.getConsoleSize();
-////					boolean changed = size[0]!=terminalWidth || size[1]!=terminalHeight;
-////					terminalWidth = size[0];
-////					terminalHeight= size[1];
-////					if (changed ) {
-////						logger.log(Level.DEBUG, "Window size changed");
-////						if (capabilities!=null)
-////							setupInterface();
-//////						format.setSize(terminalWidth, terminalHeight);
-//////						format.recreate();
-////						if (session!=null) {
-////							session.sendWindowSizeUpdate(terminalWidth, terminalHeight);
-////							sendNAWS();
-////						}
-////					}
-////				} catch (Exception e) {
-////					logger.log(Level.ERROR, "Failed for NAWS update",e);
-////				}
-////			}
-////		};
-////
-////		timer = new Timer("polling", true);
-////		timer.schedule(updateNAWSTask, 0, 500);
-	}
-
-	//-------------------------------------------------------------------
-	private void setupInterface() {
-		logger.log(Level.INFO, "###############################Set up a split screen interface");
-		installShutdown();
-//		ANSIOutputStream out = console.getOutputStream();
-//
-//		format = new UIGridFormat(out,terminalWidth, terminalHeight, capabilities.isEditRectangular());
-//		// Outer border only works when splitting on both axis
-//		format.setOuterBorder(capabilities.isMarginLeftRight() && capabilities.isMarginTopBottom());
-//		// Reserve space for the input line
-//		format.setBottomHeight(1);
-////		format.setTopHeight(11);
-////		format.setLeftWidth(22);
-//		format.join(UIGridFormat.ID_INPUT, Area.BOTTOM_LEFT, Area.BOTTOM, Area.BOTTOM_RIGHT);
-//		format.join(AREA_ROOMDESC, Area.TOP, Area.TOP_RIGHT);
-//		format.join(UIGridFormat.ID_SCROLL, Area.CENTER, Area.RIGHT);
-//
-//		logger.log(Level.INFO, "Format.dump: "+format.dump());
-//		try {
-//			format.recreate(charset);
-//			CursorControls.enableCursor(out, false);
-//			lineBufferChanged("", 0);
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-//		logger.log(Level.INFO, "Done initializing");
-////		System.exit(0);
-////		readFromConsole.setForwardMode(true);
-//
-//		try {
-//			//out.write(new DeviceControlFragment("$", null, "qmrs"));
-//			logger.log(Level.DEBUG, "Request current margins");
-//			ReportingControls.requestTopBottomMargin(out);
-////			AreaControls.clearScreen(out);
-////			AreaControls.setLeftAndRightMargins(out, 13, terminalWidth);
-//////			AreaControls.setTopAndBottomMargins(out, 13, terminalWidth);
-////			CursorControls.setCursorPosition(out, 13, 13);
-//
-//			Path configFile = CONFIG_DIR.resolve("config.yml");
-//			out.write("Reading your configuration from "+configFile.toRealPath()+"\r\n");
-//			capabilities.report(out);
-//			out.write("\r\n");
-//			out.write("\r\n".repeat(2));
-//			out.write("Usage:\r\n"
-//					+ "#SESSION <name> <host> <port> [<charset>] - connect to the given server \r\n"
-//					+ "                                            Optionally define server <charset>\r\n"
-//					+ "#SESSION <name>               - connect to a stored server entry\r\n");
-//			out.flush();
-//		} catch (Exception e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-	}
-
-//	//-------------------------------------------------------------------
-//	private void sendNAWS() {
-//		if (session==null || session.getSocket()==null) return;
-//
-//		AreaDefinition def = format.getArea(UIGridFormat.ID_SCROLL);
-//		if (def==null) {
-//			ANSIOutputConfig config = ANSIOutputConfig.builder()
-//				.useMxpLinks(true)
-//				.useOSCLinks(true)
-//				.trim(true).build();
-//			def = new AreaDefinition(0, 0, terminalWidth, terminalHeight, config);
-//		}
-//		logger.log(Level.DEBUG, "Real size is {0}x{1}, but tell server the size is {2}x{3}", terminalWidth, terminalHeight, def.getW(), def.getH());
-//		try {
-//			TelnetWindowSize.sendUpdate(session.getSocket(), def.getW(), def.getH());
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-//	}
-
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.TelnetSocketListener#telnetOptionStatusChange(org.prelle.telnet.TelnetSocket, org.prelle.telnet.WellKnownTelnetOptions, boolean)
-//	 */
-//	@Override
-//	public void telnetOptionStatusChange(TelnetSocket nvt, WellKnownTelnetOptions option, boolean active) {
-//		logger.log(Level.INFO, "Feature {0} is {1}", option, active?"enabled":"disabled");
-//		if (option==WellKnownTelnetOptions.ECHO) {
-//			console.setLocalEchoActive(!active);
-//			//console.setMode(TerminalMode.LINE_MODE)
-//		}
-//		if (option==WellKnownTelnetOptions.NAWS && active) {
-//			sendNAWS();
-//		}
-//		if (option==WellKnownTelnetOptions.GMCP && active) {
-//			try {
-//				GMCPManager.initiateAsClient(nvt.out());
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
-//		}
-//	}
-
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.TelnetSocketListener#telnetCommandReceived(org.prelle.telnet.TelnetSocket, org.prelle.telnet.TelnetCommand)
-//	 */
-//	@Override
-//	public void telnetCommandReceived(TelnetSocket nvt, TelnetCommand command) {
-////		logger.log(Level.INFO, "TODO: Command "+command);
-//		if (command.getCode()==ControlCode.GA) {
-//			try {
-//				console.getOutputStream().flush();
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
-//		}
-//	}
-
-//	//-------------------------------------------------------------------
-//	public static String buildLine(List<MarkupElement> elements, int lineLength, boolean justify) {
-//		if (justify) {
-//			logger.log(Level.WARNING, "TODO: Implement justification");
-//		}
-//		StringBuffer ret = new StringBuffer();
-//		for (MarkupElement elem : elements) {
-//			switch (elem.getType()) {
-//			case TEXT: 	ret.append(elem.getText());  break;
-//			case SPACING: ret.append(' '); break;
-//			case STYLE:
-//			case COLOR:
-//				if (elem.isEndsMarkup()) {
-//					tagEnded(elem.getText(), ret);
-//				} else {
-//					tagStarted(elem.getText(), ret);
-//				}
-//				break;
-////			case ENTITY:
-////				if ("nbsp".equals(elem.getText())) {
-////
-////				}
-////				ret.append(' '); break;
-//			case FLOW:
-//				if (elem.getText().equals("br")) {
-////					ret.append("\r\n");
-//					continue;
-//				}
-//			default:
-//				logger.log(Level.WARNING, "No output for "+elem);
-//			}
-//		}
-//		return ret.toString();
-//	}
-
-	//-------------------------------------------------------------------
-	private static void tagStarted(String tagName, StringBuffer buf) {
-		ByteArrayOutputStream baos = new ByteArrayOutputStream();
-		SelectGraphicRendition sgr = null;
-		switch (tagName) {
-		case "b":
-			sgr = new SelectGraphicRendition(List.of(Meaning.BOLD_ON));
-			break;
-		case "blink":
-			sgr = new SelectGraphicRendition(List.of(Meaning.BLINKING_ON));
-			break;
-		case "cyan":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FOREGROUND_CYAN));
-			break;
-		case "f":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FAINT_ON));
-			break;
-		case "green":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FOREGROUND_GREEN));
-			break;
-		case "i":
-			sgr = new SelectGraphicRendition(List.of(Meaning.ITALIC_ON));
-			break;
-		case "n":
-			sgr = new SelectGraphicRendition(List.of(Meaning.NEGATIVE_ON));
-			break;
-		case "red":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FOREGROUND_RED));
-			break;
-		case "u":
-			sgr = new SelectGraphicRendition(List.of(Meaning.UNDERLINE_ON));
-			break;
-		default:
-			logger.log(Level.WARNING, "Unhandled tag {0}", tagName);
-			System.err.println("Unhandled start tag "+tagName);
-		}
-
-		if (sgr!=null) {
-			sgr.encode(baos, true);
-			buf.append(baos.toString(StandardCharsets.US_ASCII));
+	private void writeRaw(byte[] data) {
+		if (console instanceof UnixConsoleFFM unix) {
+			unix.writeRaw(data);
+		} else if (console instanceof WindowsConsoleFFM win) {
+			win.writeRaw(data);
 		}
 	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @param tagName
-	 * @param buf
-	 * @return TRUE, if linebreak
-	 */
-	private static boolean tagEnded(String tagName, StringBuffer buf) {
-		ByteArrayOutputStream baos = new ByteArrayOutputStream();
-		SelectGraphicRendition sgr = null;
-		switch (tagName) {
-		case "b":
-			sgr = new SelectGraphicRendition(List.of(Meaning.INTENSITY_OFF));
-			break;
-		case "blink":
-			sgr = new SelectGraphicRendition(List.of(Meaning.BLINK_OFF));
-			break;
-		case "br":
-			buf.append("\n");
-			return true;
-		case "cyan":
-		case "green":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FOREGROUND_DEFAULT));
-			break;
-		case "f":
-			sgr = new SelectGraphicRendition(List.of(Meaning.INTENSITY_OFF));
-			break;
-		case "i":
-			sgr = new SelectGraphicRendition(List.of(Meaning.STYLE_OFF));
-			break;
-		case "n":
-			sgr = new SelectGraphicRendition(List.of(Meaning.NEGATIVE_OFF));
-			break;
-		case "red":
-			sgr = new SelectGraphicRendition(List.of(Meaning.FOREGROUND_DEFAULT));
-			break;
-		case "u":
-			sgr = new SelectGraphicRendition(List.of(Meaning.UNDERLINE_OFF));
-			break;
-		default:
-			logger.log(Level.WARNING, "Unhandled tag {0}", tagName);
-			System.err.println("Unhandled end tag "+tagName);
-		}
-
-		if (sgr!=null) {
-			sgr.encode(baos, true);
-			buf.append(baos.toString(StandardCharsets.US_ASCII));
-		}
-		return false;
-	}
-
-//	//-------------------------------------------------------------------
-//	public static List<String> convertText(List<MarkupElement> markup, int lineLength) {
-//		List<String> buf = new ArrayList<>();
-//
-//		int line=0;
-//		List<MarkupElement> currentLine = new ArrayList<>();
-//		for (MarkupElement tmp : markup) {
-////			logger.log(Level.INFO, tmp);
-//			MarkupElement last = (currentLine.isEmpty())?null:currentLine.getLast();
-//			if (last!=null && last.getType()==MarkupType.TEXT) {
-//				currentLine.add(new MarkupElement(last));
-//			}
-//
-//			switch (tmp.getType()) {
-//			case TEXT:
-//				List<MarkupElement> textElements = currentLine.stream().filter(e -> e.getType()==MarkupType.TEXT).toList();
-//				int currentTextLength = (int) textElements.stream()
-//					.map(elem -> elem.getLength())
-//					.reduce(0,  Integer::sum);
-//				// Minimal spaces
-//				currentTextLength+=textElements.size();
-//				// Will it fit in the line?
-//				if ( (currentTextLength+tmp.getLength())<=lineLength) {
-//					// Fits
-//					currentLine.add(tmp);
-//				} else {
-//					// Won't fit
-//					// Existing line will be written
-////					logger.log(Level.WARNING, "Wont fit: {0} + {1} > {2}", currentTextLength, tmp.getLength(), lineLength);
-//					buf.add(buildLine(currentLine, lineLength, false));
-//					currentLine.clear();
-//					currentLine.add(tmp);
-//				}
-//				break;
-//			case FLOW:
-//				if (tmp.getText().equals("br")) {
-//					buf.add(buildLine(currentLine, lineLength, false));
-//					currentLine.clear();
-//				}
-//			default:
-//				currentLine.add(tmp);
-//			}
-//		}
-//		if (!currentLine.isEmpty()) {
-////			logger.log(Level.INFO, "Remain "+currentLine);
-//			buf.add(buildLine(currentLine, lineLength, false));
-//		}
-//
-//		return buf;
-//	}
-//
-//	//-------------------------------------------------------------------
-//	public static String convertTextBlock(List<MarkupElement> markup, int lineLength) {
-//		return String.join("\r\n", convertText(markup,lineLength));
-//	}
-//
-//	//-------------------------------------------------------------------
-//	protected String makeHeaderLine(GMCPRoomInfo room) {
-//		StringBuffer output = new StringBuffer();
-//		List<MarkupElement> nameMarkup = MarkupParser.convertText(room.getName());
-//		String title = convertTextBlock(nameMarkup, terminalWidth);
-//		if (title!=null) {
-//			output.append(title);
-//			output.append(" ");
-//		}
-//
-//		if (room.getExits()!=null) {
-//			StringBuffer toConvert = new StringBuffer("<cyan> ");
-//			for (Entry<String,Integer> entry : room.getExits().entrySet()) {
-//				toConvert.append(entry.getKey().toUpperCase().charAt(0) );
-//				toConvert.append(' ');
-//			}
-//			toConvert.append("</cyan>");
-//			output.append( convertText(MarkupParser.convertText(toConvert.toString()),20));
-//		}
-//
-//		return output.toString();
-//	}
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.Room.GMCPRoomListener#gmcpReceivedRoomInfo(org.prelle.mud4j.gmcp.Room.RoomInfo)
-	 */
-	@Override
-	public void gmcpReceivedRoomInfo(RoomInfo info) {
-		logger.log(Level.DEBUG, "Room "+info.getName());
-//		ANSIOutputStream out = console.getOutputStream();
-//
-//		StringBuffer buf = new StringBuffer("<b><u>");
-//		buf.append(info.getName());
-//		buf.append("</b></u>");
-//		// Exits
-//		if (info.getExits()!=null) {
-//			buf.append("  [<cyan>");
-//			buf.append( String.join(" ", info.getExits().keySet().stream().map(k -> k.toUpperCase()) .toList()) );
-//			buf.append("</cyan>]");
-//		}
-//		buf.append("<br/>");
-//
-//		// Description
-//		if (info.getDesc()!=null) {
-//			buf.append(info.getDesc());
-//		}
-//
-//
-//		try {
-//			if (format.getArea(AREA_ROOMDESC)!=null)
-//				format.showMarkupIn(AREA_ROOMDESC, buf.toString(), true);
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-//
-//		if (true)
-//			return;
-//
-//		int mapHeight=11;
-//		int mapWidth=11;
-//		int columns=terminalWidth;
-//
-//
-//		try {
-//			CursorControls.savePositionDEC(out);
-//			// Clear old content
-//			for (int i=0; i<mapHeight; i++) {
-//				CursorControls.setCursorPosition(out, mapWidth+3, i+2);
-//				AreaControls.clearFromHere(out);
-//				CursorControls.setCursorPosition(out, columns, i+2);
-//				out.write("\u2551");
-//			}
-//
-//			CursorControls.setCursorPosition(out, mapWidth+3, 2);
-//			out.write(info.getName());
-////			out.write(makeHeaderLine(info));
-////		CursorControls.setCursorPosition(out, columns, 2);
-////		out.write("\u2551");
-//
-//			// Write room description
-//			List<String> roomDesc = FormatUtil.convertXMLToANSILines(info.getDesc(), terminalConfig);
-//			int y = 3;
-//			for (String line : roomDesc) {
-//				CursorControls.setCursorPosition(out, mapWidth+3, y++);
-//				out.write(line.getBytes(StandardCharsets.ISO_8859_1));
-//			}
-//			CursorControls.restorePositionDEC(out);
-//		} catch (Exception e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-
-	}
-
-
-
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.mud.AardwolfMushclientProtocol.AardwolfMushclientListener#telnetMudModeChanged(org.prelle.telnet.mud.AardwolfMushclientProtocol.MUDMode)
-//	 */
-//	@Override
-//	public void telnetMudModeChanged(MUDMode mode) {
-//		logger.log(Level.WARNING, "TODO: MUSHCLIENT mode changed to {0}", mode);
-//	}
-//
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.mud.AardwolfMushclientProtocol.AardwolfMushclientListener#telnetTickReceived()
-//	 */
-//	@Override
-//	public void telnetTickReceived() {
-//		logger.log(Level.WARNING, "TODO: MUSHCLIENT TICK");
-//	}
-
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.Char.GMCPCharListener#gmcpReceivedVitals(org.prelle.mud4j.gmcp.Char.Vitals)
-	 */
-	@Override
-	public void gmcpReceivedVitals(Vitals value) {
-		logger.log(Level.WARNING, "TODO: GMCP Vitals "+value);
+	private void writeAnsi(String text) {
+		writeRaw(text.getBytes(encodings[1]));
 	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.Char.GMCPCharListener#gmcpReceivedStats(org.prelle.mud4j.gmcp.Char.Stats)
-	 */
-	@Override
-	public void gmcpReceivedStats(Stats value) {
-		logger.log(Level.WARNING, "TODO: GMCP Stats "+value);
-	}
-
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.realmrunner.network.LineBufferListener#lineBufferChanged(java.lang.String, int)
-	 */
-	@Override
-	public void lineBufferChanged(String content, int cursorPosition) {
-		logger.log(Level.DEBUG, "lineBufferChanged({0}, {1})  localEcho={2}, transparent={3}", content, cursorPosition, console.isLocalEchoActive(),
-				activeConfig!=null?activeConfig.getServerLayoutControl():"?");
-		if (activeConfig!=null && activeConfig.getServerLayoutControl()!=null && activeConfig.getServerLayoutControl())
+	private void handleStartupArgs(String[] args) {
+		if (args == null || args.length == 0) {
 			return;
-//		try {
-//			CursorControls.savePositionDEC(console.getOutputStream());
-//			format.showLinebuffer(content, false);
-//			console.getOutputStream().write(new SelectGraphicRendition(Meaning.BLINKING_ON));
-//			console.getOutputStream().write("\u2588");
-//			console.getOutputStream().write(new SelectGraphicRendition(Meaning.BLINK_OFF));
-//			CursorControls.restorePositionDEC(console.getOutputStream());
-//		} catch (IOException e) {
-//			// TODO Auto-generated catch block
-//			e.printStackTrace();
-//		}
-	}
-
-
-	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.realmrunner.network.LineBufferListener#processCommandTyped(java.lang.String)
-	 */
-	@Override
-	public String processCommandTyped(String typed) {
-		logger.log(Level.WARNING, "processCommandTyped("+typed+") ... TODO: local aliases");
-		if (typed.trim().startsWith("#")) {
-			performLocalCommand(typed.stripLeading().substring(1));
-			return null;
 		}
-		return typed;
-	}
-
-	//-------------------------------------------------------------------
-	private AParsedElement filterFragmentFromMUD(AParsedElement frag) {
-		if (Boolean.TRUE==mainConfig.getServerLayoutControl())
-			return frag;
-		AreaDefinition scroll = format.getArea(UIGridFormat.ID_SCROLL);
-		// If in transparent mode, don't do anything
-		if (scroll==null)
-			return frag;
-
-		if (frag instanceof EraseInDisplay) {
-			logger.log(Level.WARNING, "Replace EraseInDisplay with clearing area");
-			try {
-				format.clear(scroll);
-			} catch (Exception e) {
-				logger.log(Level.ERROR, "IOException clearing area",e);
+		boolean forceServerLayout = false;
+		List<String> positional = new ArrayList<>();
+		for (String arg : args) {
+			if ("--server-layout".equals(arg)) {
+				forceServerLayout = true;
+			} else {
+				positional.add(arg);
 			}
-			return null;
 		}
-		if (frag instanceof EraseInLine) {
-			logger.log(Level.WARNING, "Ignore EraseInLine ");
-			return null;
+		if (positional.size() == 2) {
+			openConnection(positional.get(0) + ":" + positional.get(1), positional.get(0), positional.get(1), forceServerLayout);
+		} else if (positional.size() == 1) {
+			openConnection(positional.get(0), positional.get(0), null, forceServerLayout);
 		}
-		if (frag instanceof CursorPosition) {
-			CursorPosition cup = (CursorPosition)frag;
-			CursorPosition newCup = new CursorPosition(cup.getColumn() + scroll.getX(), cup.getLine() + scroll.getY());
-			logger.log(Level.WARNING, "Replace CursorPosition {0} with {1}", cup, newCup);
-			return newCup;
-		}
-		if (frag instanceof SetLeftAndRightMargin || frag instanceof SetTopAndBottomMargin || frag instanceof LeftRightMarginMode) {
-			logger.log(Level.WARNING, "Ignore "+frag.getClass().getSimpleName());
-			return null;
-		}
-		if (frag instanceof SelectGraphicRendition)
-			return frag;
-		if (frag instanceof PrintableFragment)
-			return frag;
-		if (frag instanceof C0Fragment)
-			return frag;
-		if (frag instanceof MXPStartTag || frag instanceof MXPEndTag || frag instanceof MXPSingleTag) {
-			logger.log(Level.WARNING, "ToDo: Handle "+frag.getName());
-			if (frag.getName().equalsIgnoreCase("br")) {
-				logger.log(Level.WARNING, "Return as CR");
-				return new C0Fragment(C0Code.LF);
-			}
-			return null;
-		}
-		logger.log(Level.INFO, "No filter for "+frag);
-		return frag;
 	}
 
+	//-------------------------------------------------------------------
+	private void onTerminalResized(int[] size) {
+		if (size == null || size.length < 2 || size[0] <= 0 || size[1] <= 0) {
+			return;
+		}
+		termWidth = size[0];
+		termHeight = size[1];
+		updateAllVirtualSizes();
+		redrawAll();
+	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mud4j.gmcp.beip.GmcpBeipTilemapListener#gmcpBeipTilemapInfo(org.prelle.mud4j.gmcp.beip.BeipTilemapInfo)
-	 */
-	@SuppressWarnings("exports")
-	@Override
-	public void gmcpBeipTilemapInfo(BeipTilemapInfo info) {
-		logger.log(Level.INFO, "gmcpBeipTilemapInfo");
+	private void updateAllVirtualSizes() {
+		for (SessionEntry entry : sessions) {
+			int[] vs = computeVirtualSize(entry.isServerLayoutControl());
+			entry.terminal().updateVirtualSize(vs[0], vs[1]);
+		}
+	}
 
-		int id=0;
-		for (Entry<String, BeipTilemapDef> entry : info.entrySet()) {
-			mapsByID.put(entry.getKey(), entry.getValue());
-			SymbolSet set = new SymbolSet(String.valueOf(++id));
+	//-------------------------------------------------------------------
+	private int[] computeVirtualSize(boolean serverLayout) {
+		if (serverLayout) {
+			return new int[] {termWidth, termHeight};
+		}
+		boolean sidebar = termWidth >= MIN_WIDTH_FOR_SIDEBAR;
+		int scrollWidth = Math.max(20, sidebar ? (termWidth - SIDEBAR_WIDTH - 1) : termWidth);
+		int scrollHeight = Math.max(5, termHeight - 2);
+		return new int[] {scrollWidth, scrollHeight};
+	}
 
-			try {
-				URI uri = URI.create(entry.getValue().tileUrl);
-				set.setFile( DataFileManager.downloadFileTo(session,"tilesets/"+uri.getPath(), uri) );
-				set.setTileSize(entry.getValue().getTileWidth());
-				set.setTitle(entry.getKey());
-				setsByID.put(entry.getKey(), set);
-				logger.log(Level.INFO, "Symbols for ''{0}'' can be found in {1}", entry.getKey(), set.getFile());
-				if (graphic!=null) {
-					graphic.loadSymbolImages(set);
-				} else {
-					logger.log(Level.ERROR,"Graphic stack not initialized");
+	//-------------------------------------------------------------------
+	private SessionEntry getActiveSession() {
+		int idx = activeIndex;
+		if (idx >= 0 && idx < sessions.size()) {
+			return sessions.get(idx);
+		}
+		return null;
+	}
+
+	//-------------------------------------------------------------------
+	private void handleRawInput(byte[] bytes) {
+		String decoded = new String(bytes, encodings[0]);
+		for (int i = 0; i < decoded.length(); i++) {
+			char ch = decoded.charAt(i);
+			if (ch == 3) { // Ctrl-C
+				shutdown();
+				return;
+			}
+			if (ch == 4 && inputBuffer.isEmpty()) { // Ctrl-D on empty line
+				shutdown();
+				return;
+			}
+			if (ch == '\r' || ch == '\n') {
+				String line;
+				synchronized (inputBuffer) {
+					line = inputBuffer.toString();
+					inputBuffer.setLength(0);
 				}
-			} catch (Exception e) {
-				logger.log(Level.ERROR, "Error loading tileset",e);
+				// Skip trailing LF after CR
+				if (ch == '\r' && i + 1 < decoded.length() && decoded.charAt(i + 1) == '\n') {
+					i++;
+				}
+				processLine(line);
+			} else if (ch == 127 || ch == '\b') {
+				synchronized (inputBuffer) {
+					if (!inputBuffer.isEmpty()) {
+						inputBuffer.deleteCharAt(inputBuffer.length() - 1);
+					}
+				}
+				redrawInputLine();
+			} else if (ch == 27) {
+				// Ignore bare escape sequences for now (arrow history comes in M2)
+				if (i + 2 < decoded.length() && decoded.charAt(i + 1) == '[') {
+					i += 2;
+				}
+			} else if (ch >= 32) {
+				synchronized (inputBuffer) {
+					inputBuffer.append(ch);
+				}
+				redrawInputLine();
 			}
 		}
 	}
 
-	@Override
-	@SuppressWarnings("exports")
-	public void gmcpBeipTilemapUpdate(BeipTilemapData data) {
-		logger.log(Level.INFO, "gmcpBeipTilemapUpdate");
-//		if (!capabilities.isInlineImageKitty()) {
-//			logger.log(Level.WARNING, "Ignore Beip tilemap because no KiTTY inline image support found");
-//			return;
-//		}
+	//-------------------------------------------------------------------
+	private void processLine(String line) {
+		if (line.startsWith("#")) {
+			handleCommand(line.substring(1).trim());
+			return;
+		}
+		SessionEntry active = getActiveSession();
+		if (active == null) {
+			addSystemMessage("No active session. Use #connect <world|uri|host port> or #help.");
+			redrawAll();
+			return;
+		}
+		if (active.terminal().isLocalEchoActive()) {
+			active.terminal().appendSystemMessage("> " + line);
+		}
+		active.session().sendUserInput(line);
+		redrawInputLine();
+	}
 
+	//-------------------------------------------------------------------
+	private void handleCommand(String raw) {
+		if (raw.isEmpty()) {
+			redrawInputLine();
+			return;
+		}
+		String[] parts = raw.split("\\s+");
+		String cmd = parts[0].toLowerCase(Locale.ROOT);
+		switch (cmd) {
+		case "help", "?" -> showHelp();
+		case "worlds" -> showWorlds();
+		case "connect", "open" -> {
+			if (parts.length == 2) {
+				openConnection(parts[1], parts[1], null, false);
+			} else if (parts.length >= 3) {
+				openConnection(parts[1] + ":" + parts[2], parts[1], parts[2], false);
+			} else {
+				addSystemMessage("Usage: #connect <world | uri | host port>");
+			}
+		}
+		case "sessions", "list" -> showSessions();
+		case "session", "switch", "s" -> {
+			if (parts.length < 2) {
+				showSessions();
+			} else {
+				switchSession(parts[1]);
+			}
+		}
+		case "next", "n" -> cycleSession(1);
+		case "prev", "p" -> cycleSession(-1);
+		case "close", "disconnect" -> closeSession(parts.length >= 2 ? parts[1] : null);
+		case "layout" -> toggleLayout(parts.length >= 2 ? parts[1] : null);
+		case "quit", "exit", "q" -> {
+			shutdown();
+			return;
+		}
+		default -> addSystemMessage("Unknown command #" + cmd + ". Type #help for available commands.");
+		}
+		redrawAll();
+	}
+
+	//-------------------------------------------------------------------
+	private void showHelp() {
+		addSystemMessage("Commands:");
+		addSystemMessage("  #worlds                         List worlds from config.yml");
+		addSystemMessage("  #connect <world|uri|host port>  Open a new session and switch to it");
+		addSystemMessage("  #sessions                       List open sessions");
+		addSystemMessage("  #session <index|name>           Switch active session (alias: #switch, #s)");
+		addSystemMessage("  #next / #prev                   Cycle to next / previous session");
+		addSystemMessage("  #close [index|name]             Close a session (default: active)");
+		addSystemMessage("  #layout [client|server]         Toggle reserved client layout vs. server GUI control");
+		addSystemMessage("  #quit                           Close all sessions and exit");
+	}
+
+	//-------------------------------------------------------------------
+	private void showWorlds() {
+		List<Map.Entry<String, Config>> worlds = mainConfig.getWorlds();
+		if (worlds.isEmpty()) {
+			addSystemMessage("No worlds configured in " + configDir.resolve(ConfigStorage.CONFIG_FILE_NAME));
+			return;
+		}
+		addSystemMessage("Configured worlds:");
+		for (Map.Entry<String, Config> entry : worlds) {
+			addSystemMessage("  " + entry.getKey() + " -> " + ConfigStorage.resolveTargetURI(entry.getValue()));
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void showSessions() {
+		if (sessions.isEmpty()) {
+			addSystemMessage("No open sessions.");
+			return;
+		}
+		addSystemMessage("Open sessions:");
+		for (int i = 0; i < sessions.size(); i++) {
+			SessionEntry entry = sessions.get(i);
+			String marker = (i == activeIndex) ? ">" : " ";
+			String unread = entry.terminal().hasUnread() ? " [NEW]" : "";
+			String state = entry.ui().isConnected() ? "connected" : "closed";
+			String layout = entry.isServerLayoutControl() ? "server-gui" : "client-ui";
+			addSystemMessage(String.format("%s [%d] %s (%s, %s, %s)%s",
+					marker, i + 1, entry.name(), entry.target(), state, layout, unread));
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void openConnection(String label, String spec, String portArg, boolean forceServerLayout) {
 		try {
-			for (Entry<String, String> entry : data.entrySet()) {
-				logger.log(Level.INFO, "{0}={1}", entry.getKey(), entry.getValue());
-				BeipTilemapDef def = mapsByID.get(entry.getKey());
-				if (def==null) {
-					logger.log(Level.ERROR, "Got map for ''{0}'' but cannot find a definition", entry.getKey());
+			Config cfg;
+			URI target;
+			if (portArg != null) {
+				cfg = new Config(mainConfig);
+				cfg.setServer(spec);
+				cfg.setPort(Integer.parseInt(portArg));
+				target = ConfigStorage.resolveTargetURI(cfg);
+			} else if (mainConfig.getWorld().containsKey(spec)) {
+				cfg = new Config(mainConfig.getWorld().get(spec));
+				cfg.setServer(mainConfig.getWorld().get(spec).getServer());
+				cfg.setPort(mainConfig.getWorld().get(spec).getPort());
+				cfg.setUrl(mainConfig.getWorld().get(spec).getUrl());
+				cfg.setProtocol(mainConfig.getWorld().get(spec).getProtocol());
+				cfg.setWebsocketSubprotocol(mainConfig.getWorld().get(spec).getWebsocketSubprotocol());
+				cfg.setServerEncoding(mainConfig.getWorld().get(spec).getServerEncoding());
+				target = ConfigStorage.resolveTargetURI(cfg);
+			} else if (spec.contains("://")) {
+				cfg = new Config(mainConfig);
+				target = URI.create(spec);
+				cfg.setUrl(target);
+			} else {
+				addSystemMessage("Unknown world '" + spec + "'. Use #worlds or #connect <host> <port>.");
+				return;
+			}
+			if (forceServerLayout) {
+				cfg.setServerLayoutControl(true);
+			}
+
+			Charset charset = (cfg.getServerEncoding() != null && !cfg.getServerEncoding().isBlank())
+					? Charset.forName(cfg.getServerEncoding())
+					: encodings[0];
+			VirtualSessionTerminal vterm = new VirtualSessionTerminal(new Charset[] {charset, charset});
+			int[] vs = computeVirtualSize(Boolean.TRUE.equals(cfg.getServerLayoutControl()));
+			vterm.updateVirtualSize(vs[0], vs[1]);
+
+			MUDSessionUserInterfaceCLI ui = new MUDSessionUserInterfaceCLI(vterm, () -> {
+				SessionEntry active = getActiveSession();
+				if (active != null && active.terminal() == vterm && !active.isServerLayoutControl()) {
+					redrawAll();
+				}
+			});
+			MUDSession mudSession = MUDSession.builder()
+					.withWorld(label)
+					.withTarget(target)
+					.withEncoding(charset)
+					.withUserInterface(ui)
+					.withWebsocketSubprotocol(cfg.getWebsocketSubprotocol())
+					.withMxpEnabled(cfg.isMXPEnabled())
+					.withConfig(cfg)
+					.build();
+
+			SessionEntry entry = new SessionEntry(label, target, cfg, mudSession, vterm, ui);
+			vterm.setRenderCallbacks(
+					raw -> onActiveRawOutput(entry, raw),
+					() -> onActiveLineOutput(entry)
+			);
+
+			sessions.add(entry);
+			switchToIndex(sessions.size() - 1);
+			mudSession.start();
+			vterm.appendSystemMessage("[Connected to " + target + "]");
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "Failed connecting to {0}: {1}", label, e.getMessage());
+			addSystemMessage("Connection failed (" + label + "): " + e.getMessage());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onActiveRawOutput(SessionEntry entry, byte[] raw) {
+		if (getActiveSession() != entry) {
+			return;
+		}
+		if (entry.isServerLayoutControl()) {
+			writeRaw(raw);
+		} else {
+			redrawAll();
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void onActiveLineOutput(SessionEntry entry) {
+		if (getActiveSession() == entry && !entry.isServerLayoutControl()) {
+			redrawAll();
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void switchSession(String selector) {
+		int targetIdx = findSessionIndex(selector);
+		if (targetIdx < 0) {
+			addSystemMessage("Session not found: " + selector);
+			return;
+		}
+		switchToIndex(targetIdx);
+	}
+
+	//-------------------------------------------------------------------
+	private void cycleSession(int delta) {
+		if (sessions.isEmpty()) {
+			return;
+		}
+		int next = Math.floorMod(activeIndex + delta, sessions.size());
+		switchToIndex(next);
+	}
+
+	//-------------------------------------------------------------------
+	private void switchToIndex(int index) {
+		SessionEntry prev = getActiveSession();
+		if (prev != null) {
+			prev.terminal().setActive(false);
+		}
+		activeIndex = index;
+		SessionEntry next = getActiveSession();
+		if (next != null) {
+			next.terminal().setActive(true);
+			int[] vs = computeVirtualSize(next.isServerLayoutControl());
+			next.terminal().updateVirtualSize(vs[0], vs[1]);
+			if (next.isServerLayoutControl()) {
+				byte[] buffered = next.terminal().consumeRawPassthroughBuffer();
+				if (buffered.length > 0) {
+					writeRaw(buffered);
+				}
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void closeSession(String selector) {
+		if (sessions.isEmpty()) {
+			addSystemMessage("No open sessions.");
+			return;
+		}
+		int idx = (selector == null) ? activeIndex : findSessionIndex(selector);
+		if (idx < 0 || idx >= sessions.size()) {
+			addSystemMessage("Session not found: " + selector);
+			return;
+		}
+		SessionEntry removed = sessions.remove(idx);
+		removed.terminal().setActive(false);
+		removed.session().close();
+		if (sessions.isEmpty()) {
+			activeIndex = -1;
+		} else if (activeIndex >= sessions.size()) {
+			switchToIndex(sessions.size() - 1);
+		} else if (idx == activeIndex) {
+			switchToIndex(activeIndex);
+		}
+		addSystemMessage("Closed session: " + removed.name());
+	}
+
+	//-------------------------------------------------------------------
+	private void toggleLayout(String modeArg) {
+		SessionEntry active = getActiveSession();
+		if (active == null) {
+			addSystemMessage("No active session.");
+			return;
+		}
+		boolean serverMode;
+		if ("server".equalsIgnoreCase(modeArg)) {
+			serverMode = true;
+		} else if ("client".equalsIgnoreCase(modeArg)) {
+			serverMode = false;
+		} else {
+			serverMode = !active.isServerLayoutControl();
+		}
+		active.config().setServerLayoutControl(serverMode);
+		int[] vs = computeVirtualSize(serverMode);
+		active.terminal().updateVirtualSize(vs[0], vs[1]);
+		addSystemMessage("Layout mode for " + active.name() + ": " + (serverMode ? "server-gui" : "client-ui"));
+	}
+
+	//-------------------------------------------------------------------
+	private int findSessionIndex(String selector) {
+		try {
+			int idx = Integer.parseInt(selector) - 1;
+			if (idx >= 0 && idx < sessions.size()) {
+				return idx;
+			}
+		} catch (NumberFormatException ignored) {
+			// Match by session name
+		}
+		for (int i = 0; i < sessions.size(); i++) {
+			if (sessions.get(i).name().equalsIgnoreCase(selector)) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	//-------------------------------------------------------------------
+	private void addSystemMessage(String message) {
+		SessionEntry active = getActiveSession();
+		if (active != null && !active.isServerLayoutControl()) {
+			active.terminal().appendSystemMessage(message);
+		}
+		systemMessages.add(message);
+		while (systemMessages.size() > 200) {
+			systemMessages.removeFirst();
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void redrawAll() {
+		if (!running) {
+			return;
+		}
+		SessionEntry active = getActiveSession();
+		if (active != null && active.isServerLayoutControl()) {
+			return;
+		}
+		synchronized (renderLock) {
+			StringBuilder out = new StringBuilder(2048);
+			out.append("\u001B[?25l"); // Hide cursor during redraw
+			out.append("\u001B[r");    // Reset scrolling margins
+
+			boolean showSidebar = termWidth >= MIN_WIDTH_FOR_SIDEBAR;
+			int mainWidth = showSidebar ? (termWidth - SIDEBAR_WIDTH - 1) : termWidth;
+			int scrollHeight = Math.max(1, termHeight - 2);
+
+			// Row 1: Top session switcher & status/vitals bar
+			out.append("\u001B[1;1H\u001B[7m");
+			out.append(padRight(buildTopBar(active), termWidth));
+			out.append("\u001B[0m");
+
+			// Center scrollback lines
+			List<String> lines = (active != null) ? active.terminal().getScrollbackSnapshot() : new ArrayList<>(systemMessages);
+			int start = Math.max(0, lines.size() - scrollHeight);
+			List<String> sidebarLines = showSidebar ? buildSidebarLines(active, scrollHeight) : List.of();
+
+			for (int row = 0; row < scrollHeight; row++) {
+				int termRow = row + 2;
+				out.append("\u001B[").append(termRow).append(";1H");
+				int lineIdx = start + row;
+				String content = (lineIdx < lines.size()) ? lines.get(lineIdx) : "";
+				out.append(truncateVisible(content, mainWidth));
+				out.append("\u001B[0m");
+				int visibleLen = visibleLength(content);
+				if (visibleLen < mainWidth) {
+					out.append(" ".repeat(mainWidth - visibleLen));
+				}
+				if (showSidebar) {
+					out.append("\u001B[").append(termRow).append(";").append(mainWidth + 1).append("H\u2502");
+					String side = (row < sidebarLines.size()) ? sidebarLines.get(row) : "";
+					out.append(padRight(truncateVisible(side, SIDEBAR_WIDTH), SIDEBAR_WIDTH));
+				}
+			}
+
+			renderInputLine(out);
+			out.append("\u001B[?25h"); // Show cursor
+			writeAnsi(out.toString());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void redrawInputLine() {
+		if (!running) {
+			return;
+		}
+		SessionEntry active = getActiveSession();
+		if (active != null && active.isServerLayoutControl()) {
+			return;
+		}
+		synchronized (renderLock) {
+			StringBuilder out = new StringBuilder(128);
+			renderInputLine(out);
+			writeAnsi(out.toString());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void renderInputLine(StringBuilder out) {
+		SessionEntry active = getActiveSession();
+		boolean hideChars = active != null && !active.terminal().isLocalEchoActive();
+		String prompt;
+		synchronized (inputBuffer) {
+			String typed = hideChars ? "*".repeat(inputBuffer.length()) : inputBuffer.toString();
+			prompt = "> " + typed;
+		}
+		out.append("\u001B[").append(termHeight).append(";1H\u001B[2K");
+		String shown = prompt.length() > termWidth ? prompt.substring(prompt.length() - termWidth) : prompt;
+		out.append(shown);
+	}
+
+	//-------------------------------------------------------------------
+	private String buildTopBar(SessionEntry active) {
+		StringBuilder bar = new StringBuilder(" RealmRunner ");
+		if (sessions.isEmpty()) {
+			bar.append("| no sessions ");
+		} else {
+			for (int i = 0; i < sessions.size(); i++) {
+				SessionEntry entry = sessions.get(i);
+				boolean isAct = (i == activeIndex);
+				bar.append(isAct ? "[" : " ");
+				bar.append(i + 1).append(":").append(entry.name());
+				if (entry.terminal().hasUnread()) {
+					bar.append("*");
+				}
+				bar.append(isAct ? "]" : " ");
+			}
+		}
+		if (active != null) {
+			String vitals = active.ui().formatVitalsLine();
+			if (!vitals.isEmpty()) {
+				bar.append(" | ").append(vitals);
+			}
+		}
+		return bar.toString();
+	}
+
+	//-------------------------------------------------------------------
+	private List<String> buildSidebarLines(SessionEntry active, int height) {
+		List<String> lines = new ArrayList<>();
+		if (active == null) {
+			lines.add(" Room / Entities / Map");
+			lines.add(" ---------------------");
+			lines.add(" Connect with #connect");
+			return lines;
+		}
+		String title = active.ui().getRoomTitle();
+		lines.add(" Room");
+		lines.add(" ----");
+		lines.add(" " + (title != null ? title : "(no GMCP room yet)"));
+		List<String> exits = active.ui().getExits();
+		if (!exits.isEmpty()) {
+			lines.add(" Exits: " + String.join(", ", exits));
+		}
+		lines.add("");
+		lines.add(" Entities");
+		lines.add(" --------");
+		List<String> entities = active.ui().getRoomEntities();
+		if (entities.isEmpty()) {
+			lines.add(" (none)");
+		} else {
+			for (String e : entities) {
+				if (lines.size() >= Math.max(8, height - 4)) {
+					break;
+				}
+				lines.add(" - " + e);
+			}
+		}
+		lines.add("");
+		lines.add(" Map (M4)");
+		lines.add(" --------");
+		lines.add(" [reserved]");
+		return lines;
+	}
+
+	//-------------------------------------------------------------------
+	private static int visibleLength(String s) {
+		return ANSI_PATTERN.matcher(s).replaceAll("").length();
+	}
+
+	//-------------------------------------------------------------------
+	private static String truncateVisible(String s, int maxWidth) {
+		if (maxWidth <= 0 || s == null) {
+			return "";
+		}
+		StringBuilder out = new StringBuilder();
+		int visible = 0;
+		int i = 0;
+		while (i < s.length() && visible < maxWidth) {
+			char ch = s.charAt(i);
+			if (ch == '\u001B') {
+				var m = ANSI_PATTERN.matcher(s).region(i, s.length());
+				if (m.lookingAt()) {
+					out.append(m.group());
+					i = m.end();
 					continue;
 				}
-				SymbolSet set = setsByID.get(entry.getKey());
-				if (set==null) {
-					logger.log(Level.ERROR, "Got map data for ''{0}'' but cannot find tileset", entry.getKey());
-					continue;
-				}
-
-				logger.log(Level.INFO, "Length of chars = "+entry.getValue().length());
-				int[][] mapData = decodeBeipMap(entry.getValue(), def.getMapRows(), def.getMapColumns());
-//				SymbolMap symMap = new SymbolMap(mapData, set);
-//				byte[] pngData = graphic.renderMap(symMap, set);
-//				logger.log(Level.INFO, "Converted to "+pngData.length+" bytes of PNG");
-//				if (capabilities.isInlineImageKitty()) {
-//					format.sendKittyImage(Area.TOP_LEFT.name(), pngData);
-//				} else if (capabilities.isInlineImageSixel()) {
-//					SymbolManager symbols = MUD.getInstance().getSymbolManager();
-//					TileGraphicService tileService = symbols.getTileGraphicService();
-//					byte[] data2 = tileService.renderMap(symMap, symbols.getSymbolSet(4));
-//					Optional<SixelEncoder> encoderO = ServiceLoader.load(SixelEncoder.class).findFirst();
-//					SixelEncoder encoder = null;
-//					if (encoderO.isPresent()) {
-//						encoder = encoderO.get();
-//						String encoded = encoder.toSixel(data2);
-//						DeviceControlFragment dcs = new DeviceControlFragment("q", List.of(0,1,0), encoded);
-//						ByteArrayOutputStream baos = new ByteArrayOutputStream();
-//						dcs.encode(baos, true);
-//					}
-//				}
 			}
-//		} catch (IOException e) {
-//			logger.log(Level.ERROR, "Error sending KITTY image",e);
-		} finally {
-			logger.log(Level.ERROR, "Leave");
+			out.append(ch);
+			visible++;
+			i++;
 		}
+		return out.toString();
 	}
 
 	//-------------------------------------------------------------------
-	private  static int[][] decodeBeipMap(String encoded, int rows, int columns) {
-		logger.log(Level.INFO, "decodeBeiMap( {0}, {1})", rows, columns);
-	    int[][] map = new int[rows][columns];
-	    int index = 0;
-
-	    for (int y = 0; y < rows; y++) {
-	        for (int x = 0; x < columns; x++) {
-	            // Extrahiere 2 Zeichen (1 Hexadezimalzahl) aus dem StringBuffer
-	            String hexValue = encoded.substring(index, index + 2);
-	            // Konvertiere den Hexadezimalwert in einen Integer
-	            map[y][x] = Integer.parseInt(hexValue, 16);
-	            // Erhöhe den Index um 2 für die nächsten 2 Zeichen
-	            index += 2;
-	        }
-	    }
-
-	    return map;
+	private static String padRight(String s, int width) {
+		int len = visibleLength(s);
+		if (len >= width) {
+			return truncateVisible(s, width);
+		}
+		return s + " ".repeat(width - len);
 	}
 
 	//-------------------------------------------------------------------
-	private void performLocalCommand(String value) {
-		logger.log(Level.WARNING, "TODO: performLocalCommand({0})", value);
-		StringTokenizer tok = new StringTokenizer(value);
-		String command = tok.nextToken().toUpperCase();
-		try {
-			switch (command) {
-			case "SESSIONS":
-				performSessions(tok);
-				return;
-			case "SESSION":
-				performSession(tok);
-				return;
-			case "QUIT":
-				logger.log(Level.INFO, "User issued #QUIT");
-				System.exit(0);
-			default:
-				logger.log(Level.ERROR, "Unknown command {0}", command);
-//				console.getOutputStream().write("Unknown command #"+command+"\r\n");
+	public void shutdown() {
+		if (!running) {
+			return;
+		}
+		running = false;
+		for (SessionEntry entry : sessions) {
+			try {
+				entry.session().close();
+			} catch (Exception e) {
+				logger.log(Level.DEBUG, "Error closing session {0}: {1}", entry.name(), e.getMessage());
 			}
-		} catch (IOException e) {
-			logger.log(Level.ERROR, "Failed executing command '"+command+"'",e);
 		}
+		sessions.clear();
+		writeAnsi("\u001B[0m\u001B[r\u001B[?25h\r\n");
+		console.close();
+		shutdownLatch.countDown();
 	}
 
 	//-------------------------------------------------------------------
-	private void performSession(StringTokenizer tok) throws IOException {
-		activeConfig = new Config(mainConfig);
-		String world = null;
-//		switch (tok.countTokens()) {
-//		case 1:
-//			// Connect to existing server
-//			world = tok.nextToken();
-//			if (mainConfig.getWorld().containsKey(world))
-//				activeConfig = mainConfig.getWorld().get(world);
-//			else {
-//				console.getOutputStream().write("Unknown world '"+world+"'\r\n");
-//				return;
-//			}
-//			break;
-//		case 3:
-//		case 4:
-//			// Set up a new server
-//			world      = tok.nextToken();
-//			String host= tok.nextToken();
-//			String port= tok.nextToken();
-//			String enc = (tok.hasMoreTokens())?tok.nextToken():null;
-//			activeConfig = new Config();
-//			activeConfig.setServer(host);
-//			activeConfig.setPort(Integer.parseInt(port));
-//			activeConfig.setServerEncoding(enc);
-//			if (enc!=null) {
-//				try {
-//					Charset.forName(enc);
-//				} catch (Exception e) {
-//					// Invalid charset
-//					console.getOutputStream().write("Invalid character encoding: "+enc+"\r\n");
-//					return;
-//				}
-//			}
-//			mainConfig.addWorld(world, activeConfig);
-//			saveConfig();
-//			break;
-//		default:
-//			console.getOutputStream().write("Usage:\r\n"
-//					+ "#SESSION <name> <host> <port> [<charset>] - connect to the given server \r\n"
-//					+ "                                            Optionally define server <charset>\r\n"
-//					+ "#SESSION <name>               - connect to a stored server entry\r\n");
-//			return;
-//		}
-//		// Do connect
-//		logger.log(Level.INFO, "Establish session with {0}", world);
-//		format.clear(format.getArea(UIGridFormat.ID_SCROLL));
-//		DataFileManager.setActiveMUD(world, activeConfig);
-//		if (activeConfig.getServerLayoutControl()!=null && activeConfig.getServerLayoutControl()==true) {
-//			logger.log(Level.INFO, "Clear all layout");
-//			format.reset();
-//		}
-//		try {
-//			SessionConfig config = SessionConfig.builder()
-//				.server(activeConfig.getServer())
-//				.port(activeConfig.getPort())
-//				.build();
-//			Path dataDir = DataFileManager.getCurrentDataDir().resolve(world);
-//			Files.createDirectories(dataDir);
-//			activeConfig.setDataDir(dataDir.toString());
-//			graphic = new SwingTileGraphicLoader();
-//			graphic.setSymbolDir(DataFileManager.getCurrentDataDir().resolve("tilesets"));
-//			logger.log(Level.INFO, "Starting the session to {0} with dir {1}", activeConfig.getServer(), dataDir);
-//			setupSession(config, activeConfig);
-//		} catch (Exception e) {
-//			logger.log(Level.ERROR, "Failed to connect",e);
-//			PrintStream pout = new PrintStream(console.getOutputStream());
-//			pout.append("Failed to connect: "+e);
-//			pout.flush();
-//		}
-
-
+	private void awaitShutdown() throws InterruptedException {
+		shutdownLatch.await();
 	}
-
-	//-------------------------------------------------------------------
-	private void performSessions(StringTokenizer tok) throws IOException {
-		List<Entry<String,Config>> worlds = mainConfig.getWorlds();
-//		worlds = worlds.stream().sorted( (w1,w2) -> w1.getKey().compareTo(w2.getKey())).toList();
-//		StringBuffer buf = new StringBuffer();
-//		for (Entry<String,Config> entry : worlds) {
-//			buf.append(String.format("%10s : %s, Port %d\r\n", entry.getKey(), entry.getValue().getServer(), entry.getValue().getPort()));
-//		}
-//		console.getOutputStream().write(buf.toString());
-	}
-
 }
-

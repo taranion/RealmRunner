@@ -121,6 +121,12 @@ public class WindowsConsoleFFM implements TerminalEmulator {
     private static final int STD_INPUT_HANDLE = -10;
     private static final int STD_OUTPUT_HANDLE = -11;
 
+	private final Object writeLock = new Object();
+	private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean(false);
+	private final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+	private boolean ttyInAvailable;
+	private boolean ttyOutAvailable;
 	private int savedStateIn, savedStateOut;
     private OutputStream out;
     private InputStream in;
@@ -132,10 +138,15 @@ public class WindowsConsoleFFM implements TerminalEmulator {
     private MemorySegment currentMode;
     private MemorySegment consoleInfo;
     private GroupLayout consoleScreenBufferInfoLayout;
+    private Timer sizeTimer;
+    private Thread restoreHook;
+    private Thread readerThread;
+    private MUDEventPipeline pipeOut;
+    private volatile Consumer<byte[]> rawInputListener;
     
     private int terminalWidth = -1;
     private int terminalHeight = -1;
-    private List<Consumer<int[]>> consoleSizeListeners = new ArrayList<>();
+    private final List<Consumer<int[]>> consoleSizeListeners = new ArrayList<>();
 
 	//-------------------------------------------------------------------
 	/**
@@ -202,44 +213,68 @@ public class WindowsConsoleFFM implements TerminalEmulator {
       	try {
 			stdOutHandle = (MemorySegment) GetStdHandle.invokeExact(STD_OUTPUT_HANDLE);
 			stdInHandle = (MemorySegment) GetStdHandle.invokeExact(STD_INPUT_HANDLE);
+			ttyInAvailable = ((int) GetConsoleMode.invokeExact(stdInHandle, currentMode)) != 0;
+			if (ttyInAvailable) {
+				savedStateIn = currentMode.get(JAVA_INT, 0);
+			}
+			ttyOutAvailable = ((int) GetConsoleMode.invokeExact(stdOutHandle, currentMode)) != 0;
+			if (ttyOutAvailable) {
+				savedStateOut = currentMode.get(JAVA_INT, 0);
+			}
 		} catch (Throwable e) {
-			logger.log(Level.ERROR, "Error getting handles",e);
-			System.exit(1);
+			logger.log(Level.WARNING, "Error getting Windows console handles - running without TTY control", e);
 		}
-      	savedStateIn = getInputMode();
-      	savedStateOut= getOutputMode();
 
-        int originalMode = currentMode.get(JAVA_INT, 0);
-        System.out.println("Ursprünglicher Modus: " + originalMode);
-        debugModes();
-        setANSICompatibility();
-        // Set to UTF-8
-        setInputCodepage(65001);
-        setOutputCodepage(65001);
-        getEncodings();
+        if (ttyInAvailable || ttyOutAvailable) {
+        	debugModes();
+        	setANSICompatibility();
+        	setInputCodepage(65001);
+        	setOutputCodepage(65001);
+        }
 
-        Thread restoreHook = new Thread( () -> {
-        	logger.log(Level.INFO, "Resetting cooked mode and local echo");
-        	setOutputMode(savedStateOut);
-        	setInputMode(savedStateIn);
-        });
+        restoreHook = new Thread(this::restoreConsoleModes, "realmrunner-win-tty-restore");
         Runtime.getRuntime().addShutdownHook(restoreHook);
         
         listenForConsoleSizeChanges();
 	}
 
 	//-------------------------------------------------------------------
+	private void restoreConsoleModes() {
+		synchronized (this) {
+			if (arena == null || !arena.scope().isAlive()) {
+				return;
+			}
+			if (ttyOutAvailable) {
+				setOutputMode(savedStateOut);
+			}
+			if (ttyInAvailable) {
+				setInputMode(savedStateIn);
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
 	private void listenForConsoleSizeChanges() {
 		TimerTask updateNAWSTask = new TimerTask() {
 			public void run() {
+				if (closed.get()) {
+					return;
+				}
 				try {
 					int[] size = getConsoleSize();
+					if (size[0] <= 0 || size[1] <= 0) {
+						return;
+					}
 					boolean changed = size[0]!=terminalWidth || size[1]!=terminalHeight;
 					terminalWidth = size[0];
 					terminalHeight= size[1];
 					if (changed ) {
 						logger.log(Level.DEBUG, "Window size changed");
-						for (Consumer<int[]> listener : consoleSizeListeners) {
+						List<Consumer<int[]>> snapshot;
+						synchronized (consoleSizeListeners) {
+							snapshot = new ArrayList<>(consoleSizeListeners);
+						}
+						for (Consumer<int[]> listener : snapshot) {
 							try {
 								listener.accept(size);
 							} catch (Exception e) {
@@ -248,19 +283,23 @@ public class WindowsConsoleFFM implements TerminalEmulator {
 						}
 					}
 				} catch (Exception e) {
-					logger.log(Level.ERROR, "Failed for NAWS update",e);
+					logger.log(Level.DEBUG, "Failed for NAWS update: {0}", e.getMessage());
 				}
 			}
 		};
 
-		Timer timer = new Timer("polling", true);
-		timer.schedule(updateNAWSTask, 0, 500);
+		sizeTimer = new Timer("terminal-size-polling", true);
+		sizeTimer.schedule(updateNAWSTask, 0, 500);
 
 	}
 
 	private void setANSICompatibility() {
-//		setInputFlags(InputFlag.ENABLE_VIRTUAL_TERMINAL_INPUT);
-//		setOutputFlags(OutputFlag.ENABLE_VIRTUAL_TERMINAL_PROCESSING, OutputFlag.DISABLE_NEWLINE_AUTO_RETURN);
+		if (ttyInAvailable) {
+			setInputFlags(InputFlag.ENABLE_VIRTUAL_TERMINAL_INPUT);
+		}
+		if (ttyOutAvailable) {
+			setOutputFlags(OutputFlag.ENABLE_VIRTUAL_TERMINAL_PROCESSING, OutputFlag.DISABLE_NEWLINE_AUTO_RETURN);
+		}
 	}
 
 	//-------------------------------------------------------------------
@@ -354,7 +393,7 @@ public class WindowsConsoleFFM implements TerminalEmulator {
 
 	//-------------------------------------------------------------------
 	private void setOutputFlags(OutputFlag...flags) {
-		int current = getInputMode();
+		int current = getOutputMode();
 
 		for (OutputFlag flag : flags)
 			current |= flag.val;
@@ -364,7 +403,7 @@ public class WindowsConsoleFFM implements TerminalEmulator {
 
 	//-------------------------------------------------------------------
 	private void clearOutputFlags(OutputFlag...flags) {
-		int current = getInputMode();
+		int current = getOutputMode();
 		logger.log(Level.DEBUG,"clearOutputFlags vorher: "+current);
 
 		for (OutputFlag flag : flags)
@@ -613,59 +652,156 @@ public class WindowsConsoleFFM implements TerminalEmulator {
 	 */
 	@Override
 	public void addConsoleSizeListener(Consumer<int[]> listener) {
-		if (!consoleSizeListeners.contains(listener)) {
-			consoleSizeListeners.add(listener);
+		synchronized (consoleSizeListeners) {
+			if (!consoleSizeListeners.contains(listener)) {
+				consoleSizeListeners.add(listener);
+			}
 		}
 	}
 
 	//-------------------------------------------------------------------
-	/**
-	 * @see org.prelle.mudevents.MUDEventProcessor#apply(org.prelle.mudevents.PipeEvent)
-	 */
+	public void setRawInputListener(Consumer<byte[]> listener) {
+		this.rawInputListener = listener;
+	}
+
+	//-------------------------------------------------------------------
+	public void writeRaw(byte[] data) {
+		if (data == null || data.length == 0 || closed.get()) {
+			return;
+		}
+		synchronized (writeLock) {
+			try {
+				out.write(data);
+				out.flush();
+			} catch (IOException e) {
+				logger.log(Level.WARNING, "Failed writing to terminal: {0}", e.getMessage());
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public OutputStream getOutputStream() {
+		return out;
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public String getName() {
+		return "NativeWindows";
+	}
+
+	//-------------------------------------------------------------------
+	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
-		System.getLogger("TERM").log(Logger.Level.INFO, "TerminalEmulatorModel received event: {0}", event);
+		if (event != null) {
+			byte[] raw = event.asRawData();
+			if (raw != null && raw.length > 0) {
+				writeRaw(raw);
+			}
+		}
+		return List.of();
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public List<PipeEvent> onSendToRemote(PipeEvent event) {
 		return List.of(event);
 	}
 
-	@Override
-	public List<PipeEvent> onSendToRemote(PipeEvent event) {
-		// TODO Auto-generated method stub
-		return null;
-	}
-
+	//-------------------------------------------------------------------
 	@Override
 	public void start() {
-		// TODO Auto-generated method stub
+		if (!started.compareAndSet(false, true) || closed.get()) {
+			return;
+		}
+		readerThread = Thread.ofVirtual().name("win-stdin-reader").start(() -> {
+			byte[] buffer = new byte[256];
+			try {
+				while (!closed.get()) {
+					int read = in.read(buffer);
+					if (read == -1) {
+						break;
+					}
+					if (read == 0) {
+						continue;
+					}
+					byte[] chunk = java.util.Arrays.copyOf(buffer, read);
+					Consumer<byte[]> listener = rawInputListener;
+					if (listener != null) {
+						listener.accept(chunk);
+					} else if (pipeOut != null) {
+						pipeOut.sendToRemote(this, new org.prelle.mudevents.BinaryDataEvent(chunk));
+					}
+				}
+			} catch (IOException e) {
+				if (!closed.get()) {
+					logger.log(Level.WARNING, "Terminal input reader stopped: {0}", e.getMessage());
+				}
+			}
+		});
 	}
 
+	//-------------------------------------------------------------------
 	@Override
 	public void sendUserInput(String text) {
-		// TODO Auto-generated method stub
-		
+		if (text == null) {
+			return;
+		}
+		byte[] bytes = (text + "\r\n").getBytes(getEncodings()[1]);
+		Consumer<byte[]> listener = rawInputListener;
+		if (listener != null) {
+			listener.accept(bytes);
+		} else if (pipeOut != null) {
+			pipeOut.sendToRemote(this, new org.prelle.mudevents.BinaryDataEvent(bytes));
+		}
 	}
 
+	//-------------------------------------------------------------------
 	@Override
 	public void releaseInputBuffer() {
-		// TODO Auto-generated method stub
-		
+		// Native terminal handles input streaming directly
 	}
 
+	//-------------------------------------------------------------------
 	@Override
 	public void close() {
-		// TODO Auto-generated method stub
-		
+		if (!closed.compareAndSet(false, true)) {
+			return;
+		}
+		if (sizeTimer != null) {
+			sizeTimer.cancel();
+			sizeTimer = null;
+		}
+		if (readerThread != null) {
+			readerThread.interrupt();
+			readerThread = null;
+		}
+		restoreConsoleModes();
+		if (restoreHook != null) {
+			try {
+				Runtime.getRuntime().removeShutdownHook(restoreHook);
+			} catch (IllegalStateException ignored) {
+				// Already inside JVM shutdown
+			}
+			restoreHook = null;
+		}
+		synchronized (this) {
+			if (arena != null && arena.scope().isAlive()) {
+				arena.close();
+			}
+		}
 	}
 
+	//-------------------------------------------------------------------
 	@Override
 	public ReceiveBuffer getReadBuffer() {
-		// TODO Auto-generated method stub
 		return null;
 	}
 
+	//-------------------------------------------------------------------
 	@Override
 	public void connectWith(MUDEventPipeline pipeOut) {
-		// TODO Auto-generated method stub
-		
+		this.pipeOut = pipeOut;
 	}
 }
 

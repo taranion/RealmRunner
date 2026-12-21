@@ -7,6 +7,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,7 +24,10 @@ import org.prelle.mudevents.MUDEventProcessor;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.StartEvent;
 import org.prelle.mudevents.ansi.ANSILayer;
+import org.prelle.mudevents.telnet.MEOptionState;
+import org.prelle.mudevents.telnet.METelnetSubnegotiationEvent;
 import org.prelle.mudevents.telnet.MUDClientTelnet;
+import org.prelle.mudevents.telnet.TelnetCommandEvent;
 import org.prelle.mxp.telnet.MXPOption;
 import org.prelle.realmrunner.debug.PipeEventRecorder;
 import org.prelle.realmrunner.feature.translate.LLMAutoTranslate;
@@ -65,13 +69,17 @@ public class MUDSession implements MUDEventProcessor {
 	/** TRUE, if connection has been closed */
 	private boolean closed;
 	private String world;
+	private Charset encoding;
 	private MUDSessionUserInterface ui;
 	private TerminalEmulator console;
 	
 	private MUDConnection connection;
 	private MUDEventPipeline pipeline;
+	private MUDClientTelnet telnet;
 	
 	private EchoMode echo;
+	private TelnetWindowSize naws;
+	private volatile boolean nawsActive;
 	private MXPOption mxp;
 	/** Reports environment variables like the hyperlink capabilities */
 	private MUDEnvironmentOption environ;
@@ -109,6 +117,7 @@ public class MUDSession implements MUDEventProcessor {
 		Objects.requireNonNull(world, "World name must be set");
 		this.ui = userInterface;
 		this.world = world;
+		this.encoding = encoding;
 		this.subprotocol = websocketSubprotocol;
 		this.config = config;
 		this.mxpEnabled = (mxpEnabled == null) || mxpEnabled;
@@ -124,6 +133,10 @@ public class MUDSession implements MUDEventProcessor {
 		} else if (connection.isSupportsMUDDown()) {
 			configureMUDDown(connection);
 		}
+		if (config != null && media != null) {
+			if (config.getMusic() != null) media.setMusicEnabled(config.getMusic());
+			if (config.getSound() != null) media.setSoundEnabled(config.getSound());
+		}
 		
 		withUserInterface(userInterface);
 	}
@@ -135,7 +148,7 @@ public class MUDSession implements MUDEventProcessor {
 		if (scheme == null || scheme.equals("telnet")) {
 			TCPMUDConnection var = new TCPMUDConnection(host, target.getPort() != -1 ? target.getPort() : 23);
 			return var;
-		} else if (scheme == null || scheme.equals("telnets")) {
+		} else if (scheme.equals("telnets")) {
 			TCPSSLMUDConnection var = new TCPSSLMUDConnection(host, target.getPort() != -1 ? target.getPort() : 992);
 			return var;
 		} else if (scheme.equals("ws") || scheme.equals("wss")) {
@@ -146,17 +159,34 @@ public class MUDSession implements MUDEventProcessor {
 	}
     
 	//-------------------------------------------------------------------
+    private String[] buildCharsetList() {
+		List<String> charsets = new ArrayList<>();
+		if (encoding != null) {
+			charsets.add(encoding.name());
+		}
+		for (String cs : List.of("UTF-8", "ISO-8859-1", "CP437", "ASCII")) {
+			if (!charsets.contains(cs)) {
+				charsets.add(cs);
+			}
+		}
+		return charsets.toArray(String[]::new);
+	}
+
+	//-------------------------------------------------------------------
     private void configureClassicTelnet(MUDConnection connection) {
 		// GMCP
 		setupGMCP();
 		environ = new MUDEnvironmentOption(LinkCapability.toVariables(ui.getLinkCapabilities()), Map.of());
+		echo = new EchoMode();
+		naws = new TelnetWindowSize();
 		
-    	MUDClientTelnet telnet = new MUDClientTelnet(
+    	telnet = new MUDClientTelnet(
 				new SupressGoAhead(),
+				echo,
 				environ,
 				new MUDTerminalTypeStandard("Realm Runner", "XTERM-TRUECOLOR", "MTTS 783"),
-				new TelnetCharset("UTF-8","ISO-8859-1","CP437","ASCII"),
-				new TelnetWindowSize(),
+				new TelnetCharset(buildCharsetList()),
+				naws,
 				new MUDServerDataProtocol(),
 				new MUDServerStatusProtocol(),
 				gmcp
@@ -166,6 +196,32 @@ public class MUDSession implements MUDEventProcessor {
 			telnet.add(mxp);
 			mxpProcessor = new MXPProcessor();
 		}
+		MUDEventProcessor sessionControl = new MUDEventProcessor() {
+			@Override
+			public String getName() {
+				return "SessionCtrl";
+			}
+
+			@Override
+			public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
+				if (event instanceof MEOptionState state) {
+					if (state.getOption() == echo && console != null) {
+						console.setLocalEchoActive(!state.isActive());
+					} else if (state.getOption() == naws) {
+						nawsActive = state.isActive();
+						if (nawsActive) {
+							sendCurrentWindowSize();
+						}
+					}
+				}
+				return List.of(event);
+			}
+
+			@Override
+			public List<PipeEvent> onSendToRemote(PipeEvent event) {
+				return List.of(event);
+			}
+		};
 		gmcpClient = new GMCPClient();
 		mapper = new MUDMapperProcessor();
 		initMapperPersistence();
@@ -175,6 +231,7 @@ public class MUDSession implements MUDEventProcessor {
 		pipeline
 			.then(connection)
 			.then(telnet)
+			.then(sessionControl)
 			.then(gmcpClient)
 			.then(mapper)
 			.then(ansi);
@@ -337,6 +394,10 @@ public class MUDSession implements MUDEventProcessor {
 		setTriggersEnabled(updated.isTriggersEnabled());
 		if (updated.getLocalEcho() != null && console != null) {
 			console.setLocalEchoActive(updated.getLocalEcho());
+		}
+		if (media != null) {
+			if (updated.getMusic() != null) media.setMusicEnabled(updated.getMusic());
+			if (updated.getSound() != null) media.setSoundEnabled(updated.getSound());
 		}
 	}
 
@@ -553,54 +614,36 @@ public class MUDSession implements MUDEventProcessor {
 		return ret;
 	}
 
-//	//-------------------------------------------------------------------
-//	public void sendWindowSizeUpdate(int width, int height) throws IOException {
-//		TelnetWindowSize.sendUpdate(socket, width, height);
-//	}
-//
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @see org.prelle.telnet.mud.GenericMUDCommunicationProtocol.GMCPReceiver#telnetReceiveGMCP(org.prelle.telnet.mud.GenericMUDCommunicationProtocol.RawGMCPMessage)
-//	 */
-//	@Override
-//	public void telnetReceiveGMCP(RawGMCPMessage gmcp) {
-//		logger.log(Level.DEBUG, "GMCP RCV "+gmcp.getNamespace()+"  "+gmcp.getMessage());
-//		Object mess = GMCPManager.decode(gmcp.getNamespace(), gmcp.getMessage());
-//		if (mess==null) {
-//			logger.log(Level.WARNING, "No parsing support for {0} {1}", gmcp.getNamespace(), gmcp.getMessage());
-//			return;
-//		}
-//		if (gmcpListener==null) {
-//			logger.log(Level.WARNING, "No handler for GMCP "+mess);
-//			return;
-//		}
-//
-//		switch (mess) {
-//		case BeipTilemapInfo info -> gmcpListener.gmcpBeipTilemapInfo(info);
-//		case BeipTilemapData data -> gmcpListener.gmcpBeipTilemapUpdate(data);
-//		case ClientMediaPlay play -> gmcpListener.gmcpReceivedClientMedia(play);
-//		case ClientMediaStop stop -> gmcpListener.gmcpReceivedClientMedia(stop);
-//		case GMCPRoomInfo room -> gmcpListener.gmcpReceivedRoomInfo(room);
-//		case Stats stats -> gmcpListener.gmcpReceivedStats(stats);
-//		case Vitals vitals -> gmcpListener.gmcpReceivedVitals(vitals);
-//		case String strMess when gmcp.getNamespace().equals("Core.Goodbye") -> {
-//			logger.log(Level.WARNING, "Server closed connection with message ''{0}''", strMess);
-//			close();
-//		}
-//		default -> {
-//			logger.log(Level.WARNING, "Don't know what to do for "+mess);
-//		}
-//		}
-//	}
-//
-//	//-------------------------------------------------------------------
-//	/**
-//	 * @param gmcpListener the gmcpListener to set
-//	 */
-//	public void setGmcpListener(MUDSessionGMCPListener gmcpListener) {
-//		this.gmcpListener = gmcpListener;
-//	}
-	
+	//-------------------------------------------------------------------
+	public void sendCurrentWindowSize() {
+		if (console == null) {
+			return;
+		}
+		try {
+			int[] size = console.getConsoleSize();
+			if (size != null && size.length >= 2) {
+				sendWindowSizeUpdate(size[0], size[1]);
+			}
+		} catch (IOException e) {
+			logger.log(Level.DEBUG, "Failed querying console size for NAWS: {0}", e.getMessage());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public void sendWindowSizeUpdate(int width, int height) {
+		if (width <= 0 || height <= 0 || !nawsActive || closed || pipeline == null
+				|| connection == null || !connection.isSupportsTelnet()) {
+			return;
+		}
+		byte[] payload = new byte[] {
+				(byte) ((width >> 8) & 0xFF),
+				(byte) (width & 0xFF),
+				(byte) ((height >> 8) & 0xFF),
+				(byte) (height & 0xFF)
+		};
+		pipeline.fireSend(new TelnetCommandEvent(new METelnetSubnegotiationEvent(TelnetWindowSize.CODE, payload)));
+	}
+
 	//-------------------------------------------------------------------
 	public MUDSession withUserInterface(MUDSessionUserInterface ui) {
 		this.ui = ui;
@@ -611,6 +654,13 @@ public class MUDSession implements MUDEventProcessor {
 
 		ui.connectWithSession(this);
 		this.console = ui.getTerminal();
+		if (this.console != null) {
+			this.console.addConsoleSizeListener(size -> {
+				if (size != null && size.length >= 2) {
+					sendWindowSizeUpdate(size[0], size[1]);
+				}
+			});
+		}
 		return this;
 	}
 
