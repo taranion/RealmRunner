@@ -15,6 +15,9 @@
 		<client.plugin.version>1.0.21</client.plugin.version>
 		<maven.compiler.target>27</maven.compiler.target>
 		<maven.compiler.source>27</maven.compiler.source>
+		<mainClassName>org.prelle.mudclient.jfx.MUDClientStarter</mainClassName>
+		<jpackage.appVersion>0.0.3</jpackage.appVersion>
+		<jpackage.plugin.version>1.8.0</jpackage.plugin.version>
 	</properties>
 
 	<repositories>
@@ -111,6 +114,11 @@
             <artifactId>javafx-media</artifactId>
             <version>${javafx.version}</version>
         </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-fxml</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
        <dependency>
             <groupId>org.prelle</groupId>
             <artifactId>javafx-extensions</artifactId>
@@ -134,4 +142,145 @@
         </dependency>
 
 	</dependencies>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-jar-plugin</artifactId>
+				<version>3.4.2</version>
+				<configuration>
+					<archive>
+						<manifest>
+							<mainClass>${mainClassName}</mainClass>
+						</manifest>
+					</archive>
+				</configuration>
+			</plugin>
+
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<version>3.8.1</version>
+				<executions>
+					<execution>
+						<?m2e ignore?>
+						<id>copy-runtime-dependencies</id>
+						<phase>package</phase>
+						<goals>
+							<goal>copy-dependencies</goal>
+						</goals>
+						<configuration>
+							<includeScope>runtime</includeScope>
+							<outputDirectory>${project.build.directory}/jpackage-input</outputDirectory>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-resources-plugin</artifactId>
+				<version>3.3.1</version>
+				<executions>
+					<execution>
+						<id>copy-main-jar-to-jpackage-input</id>
+						<phase>package</phase>
+						<goals>
+							<goal>copy-resources</goal>
+						</goals>
+						<configuration>
+							<outputDirectory>${project.build.directory}/jpackage-input</outputDirectory>
+							<resources>
+								<resource>
+									<directory>${project.build.directory}</directory>
+									<filtering>false</filtering>
+									<includes>
+										<include>${project.build.finalName}.jar</include>
+									</includes>
+								</resource>
+							</resources>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.panteleyev</groupId>
+				<artifactId>jpackage-maven-plugin</artifactId>
+				<version>${jpackage.plugin.version}</version>
+				<configuration>
+					<name>RealmRunner</name>
+					<aboutUrl>https://graphicmud.com/</aboutUrl>
+					<appVersion>${jpackage.appVersion}</appVersion>
+					<copyright>Copyright Stefan Prelle</copyright>
+					<description>MUD client written in Java and JavaFX</description>
+					<destination>${project.build.directory}/dist</destination>
+					<vendor>Stefan Prelle</vendor>
+					<input>${project.build.directory}/jpackage-input</input>
+					<mainJar>${project.build.finalName}.jar</mainJar>
+					<mainClass>${mainClassName}</mainClass>
+					<javaOptions>
+						<option>--enable-native-access=ALL-UNNAMED</option>
+					</javaOptions>
+					<verbose>false</verbose>
+				</configuration>
+				<executions>
+					<execution>
+						<id>linuxDEB</id>
+						<configuration>
+							<type>DEB</type>
+							<icon>src/jpackage/linux/realmrunner.png</icon>
+							<linuxAppCategory>Network</linuxAppCategory>
+							<linuxMenuGroup>GraphicMUD</linuxMenuGroup>
+							<linuxPackageName>realmrunner</linuxPackageName>
+							<linuxShortcut>true</linuxShortcut>
+						</configuration>
+					</execution>
+					<execution>
+						<id>linuxRPM</id>
+						<configuration>
+							<type>RPM</type>
+							<icon>src/jpackage/linux/realmrunner.png</icon>
+							<linuxAppCategory>Network</linuxAppCategory>
+							<linuxMenuGroup>GraphicMUD</linuxMenuGroup>
+							<linuxPackageName>realmrunner</linuxPackageName>
+							<linuxShortcut>true</linuxShortcut>
+						</configuration>
+					</execution>
+					<execution>
+						<id>linuxAppImage</id>
+						<configuration>
+							<type>APP_IMAGE</type>
+							<icon>src/jpackage/linux/realmrunner.png</icon>
+						</configuration>
+					</execution>
+					<execution>
+						<id>winMSI</id>
+						<configuration>
+							<type>MSI</type>
+							<icon>realmrunner-rr.ico</icon>
+							<winConsole>false</winConsole>
+							<winDirChooser>true</winDirChooser>
+							<winMenu>true</winMenu>
+							<winMenuGroup>GraphicMUD</winMenuGroup>
+							<winPerUserInstall>true</winPerUserInstall>
+							<winShortcut>true</winShortcut>
+							<winUpgradeUuid>d4964d36-d7e1-5c2a-83a8-b24da0f16112</winUpgradeUuid>
+						</configuration>
+					</execution>
+					<execution>
+						<id>macDMG</id>
+						<configuration>
+							<type>DMG</type>
+							<icon>src/jpackage/osx/RealmRunner.icns</icon>
+							<macPackageIdentifier>org.prelle.realmrunner</macPackageIdentifier>
+							<macPackageName>RealmRunner</macPackageName>
+							<macAppCategory>public.app-category.role-playing-games</macAppCategory>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
 </project>

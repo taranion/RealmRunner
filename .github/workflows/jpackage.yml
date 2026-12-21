@@ -1,0 +1,162 @@
+name: Package RealmRunner JFX (jpackage)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  CENTRAL_SNAPSHOTS_TOKEN: ${{ secrets.CENTRAL_SNAPSHOTS_TOKEN }}
+  OSSRH_USER_TOKEN: ${{ secrets.OSSRH_USER_TOKEN }}
+  OSSRH_PWD_TOKEN: ${{ secrets.OSSRH_PWD_TOKEN }}
+  DEPLOYMENT_ID: 2d8d891a-2263-4ed3-8036-a511d43d6e4f
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux (DEB & RPM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 27
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '27'
+          cache: 'maven'
+
+      - name: Install packaging tools (rpm, fakeroot)
+        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
+
+      - name: Determine app version
+        id: version
+        shell: bash
+        run: |
+          RAW=$(mvn -B -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
+          APP_VERSION="${RAW%%-*}"
+          echo "raw=$RAW" >> "$GITHUB_OUTPUT"
+          echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RealmRunner_JFX and reactor dependencies
+        run: mvn -B -s settings.xml package -DskipTests -Dgpg.skip -pl RealmRunner_JFX -am
+
+      - name: Create DEB package
+        run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@linuxDEB -Djpackage.appVersion=${{ steps.version.outputs.app }}
+
+      - name: Create RPM package
+        run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@linuxRPM -Djpackage.appVersion=${{ steps.version.outputs.app }}
+
+      - name: Upload DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: realmrunner-linux-deb-${{ steps.version.outputs.app }}
+          path: RealmRunner_JFX/target/dist/*.deb
+
+      - name: Upload RPM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: realmrunner-linux-rpm-${{ steps.version.outputs.app }}
+          path: RealmRunner_JFX/target/dist/*.rpm
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            RealmRunner_JFX/target/dist/*.deb
+            RealmRunner_JFX/target/dist/*.rpm
+
+  windows:
+    name: Windows (MSI)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 27
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '27'
+          cache: 'maven'
+
+      - name: Ensure WiX Toolset is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --yes --no-progress
+            echo "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Determine app version
+        id: version
+        shell: bash
+        run: |
+          RAW=$(mvn -B -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
+          APP_VERSION="${RAW%%-*}"
+          echo "raw=$RAW" >> "$GITHUB_OUTPUT"
+          echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RealmRunner_JFX and reactor dependencies
+        run: mvn -B -s settings.xml package -DskipTests -Dgpg.skip -pl RealmRunner_JFX -am
+
+      - name: Create MSI installer
+        run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@winMSI -Djpackage.appVersion=${{ steps.version.outputs.app }}
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: realmrunner-windows-msi-${{ steps.version.outputs.app }}
+          path: RealmRunner_JFX/target/dist/*.msi
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: RealmRunner_JFX/target/dist/*.msi
+
+  macos:
+    name: macOS Apple Silicon (DMG)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 27
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '27'
+          cache: 'maven'
+
+      - name: Determine app version
+        id: version
+        shell: bash
+        run: |
+          RAW=$(mvn -B -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
+          APP_VERSION="${RAW%%-*}"
+          echo "raw=$RAW" >> "$GITHUB_OUTPUT"
+          echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RealmRunner_JFX and reactor dependencies
+        run: mvn -B -s settings.xml package -DskipTests -Dgpg.skip -pl RealmRunner_JFX -am
+
+      - name: Create DMG package
+        run: mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml jpackage:jpackage@macDMG -Djpackage.appVersion=${{ steps.version.outputs.app }}
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: realmrunner-macos-arm64-dmg-${{ steps.version.outputs.app }}
+          path: RealmRunner_JFX/target/dist/*.dmg
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: RealmRunner_JFX/target/dist/*.dmg
