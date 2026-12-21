@@ -241,7 +241,7 @@
 								<buildArg>-H:IncludeLocales=en,de</buildArg>
 								<buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
 								<buildArg>-H:+ForeignAPISupport</buildArg>
-								<buildArg>--enable-native-access=ALL-UNNAMED,org.prelle.libterminal.console</buildArg>
+								<buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
 								<buildArg>--initialize-at-build-time=com.graphicmud.GMLoggerFinder,com.graphicmud.GMLogger</buildArg>
 								<buildArg>--features=org.prelle.realmrunner.terminal.FFMFeature</buildArg>
 								<buildArg>-Dproject.version=${project.version}</buildArg>

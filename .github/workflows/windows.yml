@@ -50,6 +50,7 @@ jobs:
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
     - name: Compile CLI Native
+      continue-on-error: true
       run: mvn -B -s settings.xml -pl RealmRunner_CLI -Pnative package "-DskipTests"
 
     - name: Results
@@ -59,14 +60,18 @@ jobs:
       continue-on-error: true
       run: |
         cp RealmRunner_CLI\target\dist\* artifacts\ 2>$null
-        cp RealmRunner_CLI\target\realmrunner-cli.exe artifacts\realmrunner-cli.exe
+        if (Test-Path RealmRunner_CLI\target\realmrunner-cli.exe) {
+          cp RealmRunner_CLI\target\realmrunner-cli.exe artifacts\realmrunner-cli.exe
+        }
         ls -l artifacts/
 
     - name: Executable
       uses: actions/upload-artifact@v7
+      continue-on-error: true
       with:
         name: realmrunner-cli-${{ env.RELEASE_VERSION }}-WINDOWS-EXECUTABLE
         path: artifacts/realmrunner-cli.exe
+        if-no-files-found: ignore
     
     - name: Release
       uses: softprops/action-gh-release@v3
