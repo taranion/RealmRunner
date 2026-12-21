@@ -40,7 +40,7 @@ from the GraphicMUD project and LangChain4j for LLM translation.
 
 ## UI Design & Theming Principles
 - **Theme Consistency:** UI components in `RealmRunner_JFX` must respect the active AtlantaFX theme (`PrimerDark` / `PrimerLight`).
-- **Backgrounds:** Avoid hardcoded opaque backgrounds (e.g. `Color.rgb(18, 18, 18)` or hardcoded black margins). Canvas components (such as `MapView` and `TileMapView`) must use transparent canvas backgrounds (`gc.clearRect`) so that the theme background shines through outside the rendered content.
+- **Backgrounds:** Avoid hardcoded opaque backgrounds (e.g. `Color.rgb(18, 18, 18)` or hardcoded black margins). Canvas components drawing the graph map (`MapView`) must use transparent canvas backgrounds (`gc.clearRect`) so that the theme background shines through outside the rendered content. The tilemap (`TileMapView`) may fill unknown areas with an opaque color.
 - **Dynamic Tabs:** Specialized feature tabs (such as `"Tilemap"`) should not clutter the UI statically; they are added dynamically at index 0 and focused as soon as the respective protocol packets arrive from the server.
 - **Flat Design for Icons:** Entity icon containers (`.entity-icon-box`, `.room-entity-icon-box`) must remain transparent without framing borders or inset background colors, following a clean flat design where the icon sits directly on the card.
 
