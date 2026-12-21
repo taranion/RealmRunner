@@ -38,6 +38,7 @@ import org.prelle.mudclient.jfx.theme.ThemeSwitcher;
 import org.prelle.mudclient.jfx.welcome.KnownWorld;
 import org.prelle.realmrunner.network.SoundManager;
 import org.prelle.realmrunner.network.WebsocketMUDConnection;
+import org.prelle.realmrunner.network.WorldAccount;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.introspector.Property;
@@ -169,7 +170,13 @@ public class MUDClientMain extends Application {
 	public void start(Stage stage) throws Exception {
 		tabs = new TabPane();
 		// Add welcome pane
-		welcome = new WelcomePane( (name,cfg) -> connectWith(name,cfg, stage));
+		welcome = new WelcomePane((name, cfg, account) -> connectWith(name, cfg, account, stage));
+		welcome.setOnWorldSettingsSaved((name, cfg, accounts) -> {
+			if (playHistory != null) {
+				playHistory.updateWorldSettings(name, cfg, accounts);
+				welcome.setData(mainConfig, playHistory);
+			}
+		});
 		welcome.setOnRescan(this::rescanMissingMSSP);
 		var mainTab = new Tab("Start", welcome);
 		mainTab.setClosable(false);
@@ -265,8 +272,8 @@ public class MUDClientMain extends Application {
 	}
 
 	//-------------------------------------------------------------------
-	private void connectWith(String name, Config connectWith, Stage stage) {
-		logger.log(Level.INFO, "Connect with {0}", connectWith);
+	private void connectWith(String name, Config connectWith, WorldAccount account, Stage stage) {
+		logger.log(Level.INFO, "Connect with {0} (account={1})", connectWith, account != null ? account.login() : "<none>");
 		
 		MUDSessionUserInterfaceJFX ui = new MUDSessionUserInterfaceJFX();
 		ui.setMSSPListener(info -> onMSSPReceived(name, connectWith, info));
@@ -279,6 +286,7 @@ public class MUDClientMain extends Application {
 					.withUserInterface(ui)
 					.withWebsocketSubprotocol(connectWith.getWebsocketSubprotocol())
 					.withMxpEnabled(connectWith.isMXPEnabled())
+					.withAutoLoginAccount(account)
 //					.setClientConfig(connectWith)
 //					.setTerminalTypes("Realm Runner","xterm","MTTS 271")
 					.build();
@@ -302,7 +310,7 @@ public class MUDClientMain extends Application {
 				sessionTabs.put(session, tab);
 				// Remember for "Continue" on the start screen
 				if (playHistory!=null) {
-					playHistory.recordPlay(name, connectWith);
+					playHistory.recordPlay(name, connectWith, account != null ? account.login() : null);
 					if (session.getConnection() instanceof WebsocketMUDConnection ws
 							&& ws.getNegotiatedSubprotocol() != null
 							&& !ws.getNegotiatedSubprotocol().isBlank()) {

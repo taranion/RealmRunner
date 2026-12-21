@@ -4,16 +4,19 @@ import java.net.URI;
 import java.util.List;
 import java.util.function.BiConsumer;
 
+import org.prelle.mudclient.jfx.welcome.AccountPickerDialog;
 import org.prelle.mudclient.jfx.welcome.AllWorldsWindow;
 import org.prelle.mudclient.jfx.welcome.KnownWorld;
 import org.prelle.mudclient.jfx.welcome.MudFinderPane;
 import org.prelle.mudclient.jfx.welcome.WorldIcons;
 import org.prelle.mudclient.jfx.welcome.WorldMetadataUI;
+import org.prelle.mudclient.jfx.welcome.WorldSettingsDialog;
 import org.prelle.realmrunner.directory.MudListing;
 import org.prelle.realmrunner.network.Config;
 import org.prelle.realmrunner.network.MainConfig;
 import org.prelle.realmrunner.network.PlayHistory;
 import org.prelle.realmrunner.network.SessionProtocol;
+import org.prelle.realmrunner.network.WorldAccount;
 
 import com.graphicmud.Localization;
 
@@ -29,7 +32,11 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -50,11 +57,22 @@ import javafx.scene.shape.Rectangle;
 @SuppressWarnings("deprecation")
 public class WelcomePane extends ScrollPane {
 
+	@FunctionalInterface
+	public interface WorldConnectHandler {
+		void connect(String name, Config config, WorldAccount account);
+	}
+
+	@FunctionalInterface
+	public interface WorldSettingsHandler {
+		void save(String name, Config config, List<WorldAccount> accounts);
+	}
+
 	private final static int TILES = 4;
 	private final static double TILE_ICON = 44;
 	private final static double HERO_PICTURE = 168;
 
-	private final BiConsumer<String,Config> onWorldSelected;
+	private final WorldConnectHandler onWorldSelected;
+	private WorldSettingsHandler onSettingsSaved;
 	private Runnable onRescan;
 	private final StackPane heroSlot = new StackPane();
 	private final GridPane tileGrid = new GridPane(14, 14);
@@ -72,6 +90,11 @@ public class WelcomePane extends ScrollPane {
 
 	//-------------------------------------------------------------------
 	public WelcomePane(BiConsumer<String,Config> onWorldSelected) {
+		this((name, cfg, _) -> onWorldSelected.accept(name, cfg));
+	}
+
+	//-------------------------------------------------------------------
+	public WelcomePane(WorldConnectHandler onWorldSelected) {
 		this.onWorldSelected = onWorldSelected;
 		getStyleClass().add("welcome-pane");
 		setFitToWidth(true);
@@ -85,6 +108,15 @@ public class WelcomePane extends ScrollPane {
 		center.setAlignment(Pos.TOP_CENTER);
 		HBox.setHgrow(content, Priority.ALWAYS);
 		setContent(center);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Register the action invoked when the user saves changes in a world's
+	 * settings dialog.
+	 */
+	public void setOnWorldSettingsSaved(WorldSettingsHandler handler) {
+		this.onSettingsSaved = handler;
 	}
 
 	//-------------------------------------------------------------------
@@ -174,7 +206,7 @@ public class WelcomePane extends ScrollPane {
 		Runnable doConnect = () -> {
 			Config cfg = createConfig(cbProto.getValue(), tfHost.getText(), tfPort.getText());
 			if (cfg!=null) {
-				onWorldSelected.accept(cfg.getServer(), cfg);
+				onWorldSelected.connect(cfg.getServer(), cfg, null);
 			}
 		};
 		btnConnect.setOnAction(_ -> doConnect.run());
@@ -211,7 +243,7 @@ public class WelcomePane extends ScrollPane {
 		cfg.setPort(m.port());
 		cfg.setUrl(m.url());
 		cfg.setProtocol(m.isWebsocket() ? SessionProtocol.WEBSOCKET : SessionProtocol.TELNET);
-		onWorldSelected.accept(m.displayName(), cfg);
+		onWorldSelected.connect(m.displayName(), cfg, null);
 	}
 
 	//-------------------------------------------------------------------
@@ -276,7 +308,12 @@ public class WelcomePane extends ScrollPane {
 
 	//-------------------------------------------------------------------
 	private void openAllWorlds() {
-		AllWorldsWindow win = new AllWorldsWindow(getScene()!=null ? getScene().getWindow() : null, worlds, this::play, onRescan);
+		AllWorldsWindow win = new AllWorldsWindow(
+				getScene()!=null ? getScene().getWindow() : null,
+				worlds,
+				this::playOrPickAccount,
+				onRescan,
+				this::openSettings);
 		win.setScanState(scanning, lastScanStatus);
 		win.setOnHidden(_ -> {
 			if (openAllWorlds == win) openAllWorlds = null;
@@ -287,18 +324,65 @@ public class WelcomePane extends ScrollPane {
 
 	//-------------------------------------------------------------------
 	private void play(KnownWorld w) {
-		onWorldSelected.accept(w.name(), w.config());
+		onWorldSelected.connect(w.name(), w.config(), null);
 	}
 
 	//-------------------------------------------------------------------
-	private void makeClickable(Region card, KnownWorld w) {
+	private void playWithAccount(KnownWorld w, WorldAccount account) {
+		onWorldSelected.connect(w.name(), w.config(), account);
+	}
+
+	//-------------------------------------------------------------------
+	private void playOrPickAccount(KnownWorld w) {
+		if (!w.hasAccounts()) {
+			play(w);
+			return;
+		}
+		AccountPickerDialog picker = new AccountPickerDialog(
+				getScene()!=null ? getScene().getWindow() : null,
+				w,
+				account -> playWithAccount(w, account));
+		picker.show();
+	}
+
+	//-------------------------------------------------------------------
+	private void openSettings(KnownWorld w) {
+		WorldSettingsDialog dlg = new WorldSettingsDialog(
+				getScene()!=null ? getScene().getWindow() : null,
+				w,
+				(updatedCfg, accounts) -> {
+					if (onSettingsSaved != null) {
+						onSettingsSaved.save(w.name(), updatedCfg, accounts);
+					}
+				});
+		dlg.show();
+	}
+
+	//-------------------------------------------------------------------
+	private static void guardCardButton(Button btn, Runnable action) {
+		btn.addEventFilter(MouseEvent.MOUSE_CLICKED, MouseEvent::consume);
+		btn.addEventFilter(KeyEvent.KEY_PRESSED, ev -> {
+			if (ev.getCode() == KeyCode.ENTER || ev.getCode() == KeyCode.SPACE) {
+				ev.consume();
+				action.run();
+			}
+		});
+		btn.setOnAction(ev -> {
+			ev.consume();
+			action.run();
+		});
+	}
+
+	//-------------------------------------------------------------------
+	private void makeClickable(Region card, KnownWorld w, boolean pickAccount) {
+		Runnable action = pickAccount ? () -> playOrPickAccount(w) : () -> play(w);
 		card.setOnMouseClicked(ev -> {
-			if (ev.getButton()==MouseButton.PRIMARY) play(w);
+			if (ev.getButton()==MouseButton.PRIMARY) action.run();
 		});
 		card.setFocusTraversable(true);
 		card.setOnKeyPressed(ev -> {
 			switch (ev.getCode()) {
-			case ENTER, SPACE -> play(w);
+			case ENTER, SPACE -> action.run();
 			default -> {}
 			}
 		});
@@ -334,6 +418,12 @@ public class WelcomePane extends ScrollPane {
 
 		Label lbKicker = new Label(Localization.getString("hero.kicker"));
 		lbKicker.getStyleClass().add("hero-kicker");
+		Region headerSpacer = new Region();
+		HBox.setHgrow(headerSpacer, Priority.ALWAYS);
+		Button btnSettings = AllWorldsWindow.createSettingsButton(() -> openSettings(w));
+		HBox topRow = new HBox(8, lbKicker, headerSpacer, btnSettings);
+		topRow.setAlignment(Pos.CENTER_LEFT);
+
 		Label lbName = new Label(w.name());
 		lbName.getStyleClass().add("hero-title");
 		Label lbAddr = new Label(w.address());
@@ -344,20 +434,37 @@ public class WelcomePane extends ScrollPane {
 
 		Button btnPlay = new Button(Localization.getString("button.continue"));
 		btnPlay.getStyleClass().addAll(Styles.ACCENT, Styles.LARGE);
-		btnPlay.setOnAction(_ -> play(w));
+		guardCardButton(btnPlay, () -> play(w));
+
+		FlowPane actions = new FlowPane(8, 8);
+		actions.setAlignment(Pos.CENTER_LEFT);
+		actions.getStyleClass().add("hero-actions");
+		actions.getChildren().add(btnPlay);
+		for (WorldAccount acc : w.accounts()) {
+			Button btnAcc = new Button(String.format(Localization.getString("button.quickConnect"), acc.login()));
+			btnAcc.getStyleClass().addAll(Styles.BUTTON_OUTLINED, "quick-connect-btn");
+			String tip = String.format(Localization.getString("button.quickConnect.tooltip"), acc.login());
+			if (acc.lastUsed() != null) {
+				tip += " (" + WorldSettingsDialog.formatLastUsed(acc.lastUsed()) + ")";
+			}
+			btnAcc.setTooltip(new Tooltip(tip));
+			btnAcc.setAccessibleText(tip);
+			guardCardButton(btnAcc, () -> playWithAccount(w, acc));
+			actions.getChildren().add(btnAcc);
+		}
 
 		Region grow = new Region();
 		VBox.setVgrow(grow, Priority.ALWAYS);
-		VBox text = new VBox(4, lbKicker, lbName, lbAddr, lbPlayed);
+		VBox text = new VBox(4, topRow, lbName, lbAddr, lbPlayed);
 		Node meta = WorldMetadataUI.createBadgesAndLinks(w);
 		if (meta != null) text.getChildren().add(meta);
-		text.getChildren().addAll(grow, btnPlay);
+		text.getChildren().addAll(grow, actions);
 		HBox.setHgrow(text, Priority.ALWAYS);
 
 		HBox hero = new HBox(22, pictureBox, text);
 		hero.getStyleClass().addAll("rr-card", "rr-hero");
 		hero.setMaxWidth(Double.MAX_VALUE);
-		makeClickable(hero, w);
+		makeClickable(hero, w, false);
 		return hero;
 	}
 
@@ -385,12 +492,18 @@ public class WelcomePane extends ScrollPane {
 		Node badges = WorldMetadataUI.createBadges(w);
 		if (badges != null) text.getChildren().add(badges);
 		text.setMinWidth(0);
-		HBox tile = new HBox(12, WorldIcons.slot(w.name(), w.mssp(), TILE_ICON), text);
+		HBox.setHgrow(text, Priority.ALWAYS);
+
+		Button btnSettings = AllWorldsWindow.createSettingsButton(() -> openSettings(w));
+		VBox settingsCol = new VBox(btnSettings);
+		settingsCol.setAlignment(Pos.TOP_RIGHT);
+
+		HBox tile = new HBox(12, WorldIcons.slot(w.name(), w.mssp(), TILE_ICON), text, settingsCol);
 		tile.setAlignment(Pos.CENTER_LEFT);
 		tile.getStyleClass().addAll("rr-card", "rr-tile");
 		tile.setPrefWidth(270);
 		tile.setMinWidth(230);
-		makeClickable(tile, w);
+		makeClickable(tile, w, true);
 		return tile;
 	}
 

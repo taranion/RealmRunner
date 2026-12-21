@@ -6,6 +6,7 @@ import java.lang.System.Logger.Level;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -80,6 +81,8 @@ public class MUDSession implements MUDEventProcessor {
 	/** Interprets MXP - NULL if MXP is disabled for this world */
 	private MXPProcessor mxpProcessor;
 	private boolean mxpEnabled;
+	private WorldAccount autoLoginAccount;
+	private AutoLoginHandler autoLoginHandler;
 	/** Remembers the last events for debugging */
 	private final PipeEventRecorder recorder = new PipeEventRecorder();
 	@Setter
@@ -92,7 +95,8 @@ public class MUDSession implements MUDEventProcessor {
      * @param mxpEnabled FALSE to refuse MXP - <code>null</code> means enabled
      */
     @Builder(setterPrefix = "with")
-    public MUDSession(String world, URI target, Charset encoding, MUDSessionUserInterface userInterface, String websocketSubprotocol, Boolean mxpEnabled) throws IOException {
+    public MUDSession(String world, URI target, Charset encoding, MUDSessionUserInterface userInterface,
+    		String websocketSubprotocol, Boolean mxpEnabled, WorldAccount autoLoginAccount) throws IOException {
 		logger.log(Level.INFO, "ENTER: MUDSession.<init>");
 		Objects.requireNonNull(userInterface, "User interface must be set ");
 		Objects.requireNonNull(world, "World name must be set");
@@ -100,6 +104,7 @@ public class MUDSession implements MUDEventProcessor {
 		this.world = world;
 		this.subprotocol = websocketSubprotocol;
 		this.mxpEnabled = (mxpEnabled == null) || mxpEnabled;
+		this.autoLoginAccount = autoLoginAccount;
 		
 		this.pipeline = new MUDEventPipeline("Session-" + world);
 		this.connection = createConnection(target);
@@ -535,6 +540,10 @@ public class MUDSession implements MUDEventProcessor {
 		
 		StartEvent startEvent = new StartEvent();
 		pipeline.fireReceive(startEvent);
+		if (autoLoginAccount != null) {
+			autoLoginHandler = new AutoLoginHandler(autoLoginAccount, gmcpClient, this::sendSilentLine);
+			autoLoginHandler.start();
+		}
 		logger.log(Level.INFO, "LEAVE: MUDSession.start");
 	}
 	
@@ -543,6 +552,10 @@ public class MUDSession implements MUDEventProcessor {
 		logger.log(Level.INFO, "Closing MUDSession");
 		try {
 			closed = true;
+			if (autoLoginHandler != null) {
+				autoLoginHandler.close();
+				autoLoginHandler = null;
+			}
 			if (console != null) {
 				console.close();
 			}
@@ -627,6 +640,23 @@ public class MUDSession implements MUDEventProcessor {
 	public void sendUserInput(String text) {
 		if (pipeline != null && text != null) {
 			pipeline.fireSend(new org.prelle.mudevents.game.UserTypedEvent(text));
+		}
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Send a line directly to the remote server without echoing it locally
+	 * (used for automatic login so passwords are never printed to the terminal).
+	 */
+	public void sendSilentLine(String text) {
+		if (pipeline == null || text == null || closed) {
+			return;
+		}
+		if (connection != null && connection.isSupportsMUDDown()) {
+			pipeline.fireSend(new org.prelle.mudevents.game.UserTypedEvent(text));
+		} else {
+			byte[] data = (text + "\r\n").getBytes(StandardCharsets.UTF_8);
+			pipeline.fireSend(new org.prelle.mudevents.BinaryDataEvent(data));
 		}
 	}
 

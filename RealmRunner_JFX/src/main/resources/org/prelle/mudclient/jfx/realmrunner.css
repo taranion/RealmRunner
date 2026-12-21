@@ -559,3 +559,85 @@
     -fx-font-size: 11px;
 }
 
+/* World settings icon button and quick-connect account buttons */
+.rr-icon-button {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 3 5 3 5;
+    -fx-min-width: 24px;
+    -fx-min-height: 24px;
+    -fx-cursor: hand;
+    -fx-effect: null;
+}
+.rr-icon-button:hover {
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 6;
+}
+.rr-icon-svg {
+    -fx-fill: -color-fg-muted;
+}
+.rr-icon-button:hover .rr-icon-svg {
+    -fx-fill: -color-fg-default;
+}
+.rr-settings-button {
+    -fx-opacity: 0.72;
+}
+.rr-hero:hover .rr-settings-button,
+.rr-tile:hover .rr-settings-button,
+.rr-settings-button:hover {
+    -fx-opacity: 1.0;
+}
+.hero-actions {
+    -fx-padding: 6 0 0 0;
+}
+.quick-connect-btn {
+    -fx-padding: 6 12 6 12;
+    -fx-font-size: 13px;
+    -fx-cursor: hand;
+}
+
+/* World settings dialog */
+.settings-accounts-scroll,
+.settings-accounts-scroll > .viewport {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+}
+.settings-account-row {
+    -fx-padding: 6 8 6 8;
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-border-width: 1;
+}
+.settings-account-meta {
+    -fx-font-size: 11px;
+    -fx-padding: 0 2 0 2;
+}
+.settings-error {
+    -fx-text-fill: -color-danger-fg;
+    -fx-font-size: 12px;
+}
+
+/* Account picker popup */
+.picker-account-btn {
+    -fx-padding: 8 12 8 12;
+    -fx-cursor: hand;
+}
+.picker-login {
+    -fx-font-weight: bold;
+    -fx-font-size: 13px;
+    -fx-text-fill: -color-fg-default;
+}
+.picker-login-primary {
+    -fx-text-fill: -color-fg-on-accent;
+}
+.picker-meta {
+    -fx-font-size: 11px;
+    -fx-text-fill: -color-fg-muted;
+}
+.picker-meta-primary {
+    -fx-text-fill: -color-fg-on-accent;
+    -fx-opacity: 0.85;
+}

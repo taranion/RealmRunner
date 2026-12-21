@@ -20,6 +20,7 @@ import org.prelle.realmrunner.network.PlayHistory;
 import org.prelle.realmrunner.network.PlayHistory.PlayedWorld;
 import org.prelle.realmrunner.network.SessionProtocol;
 import org.prelle.realmrunner.network.WebsocketMUDConnection;
+import org.prelle.realmrunner.network.WorldAccount;
 
 /**
  * A world the user knows: configured in the main configuration and/or
@@ -32,18 +33,49 @@ import org.prelle.realmrunner.network.WebsocketMUDConnection;
  * @param mssp                 Last received MSSP metadata - NULL if not yet known
  * @param msspUpdatedAt        When MSSP metadata was last received - NULL if never
  * @param websocketSubprotocol Negotiated or configured WebSocket subprotocol - NULL if unknown
+ * @param accounts             Stored accounts sorted most-recently-used first
  */
 public record KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed,
-		MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+		MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol, List<WorldAccount> accounts) {
+
+	//-------------------------------------------------------------------
+	public KnownWorld {
+		if (accounts == null || accounts.isEmpty()) {
+			accounts = List.of();
+		} else {
+			List<WorldAccount> sorted = new ArrayList<>(accounts);
+			sorted.sort(WorldAccount.MOST_RECENT_FIRST);
+			accounts = List.copyOf(sorted);
+		}
+	}
 
 	//-------------------------------------------------------------------
 	/**
-	 * Backwards-compatible constructor without explicit WebSocket subprotocol.
+	 * Backwards-compatible constructor without explicit WebSocket subprotocol or accounts.
 	 */
 	public KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed,
 			MSSPInfo mssp, Instant msspUpdatedAt) {
 		this(name, config, lastPlayed, timesPlayed, mssp, msspUpdatedAt,
-				config != null ? config.getWebsocketSubprotocol() : null);
+				config != null ? config.getWebsocketSubprotocol() : null,
+				legacyAccounts(config));
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Backwards-compatible constructor without accounts.
+	 */
+	public KnownWorld(String name, Config config, Instant lastPlayed, int timesPlayed,
+			MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+		this(name, config, lastPlayed, timesPlayed, mssp, msspUpdatedAt,
+				websocketSubprotocol, legacyAccounts(config));
+	}
+
+	//-------------------------------------------------------------------
+	private static List<WorldAccount> legacyAccounts(Config cfg) {
+		if (cfg != null && cfg.getLogin() != null && !cfg.getLogin().isBlank()) {
+			return List.of(new WorldAccount(cfg.getLogin(), cfg.getPassword(), null));
+		}
+		return List.of();
 	}
 
 	//-------------------------------------------------------------------
@@ -59,21 +91,49 @@ public record KnownWorld(String name, Config config, Instant lastPlayed, int tim
 		List<KnownWorld> result = new ArrayList<>();
 		if (history!=null) {
 			for (PlayedWorld played : history.getRecent()) {
-				// A configured world keeps its full configuration (login etc.)
+				// A configured world keeps its full configuration unless overridden in UI settings
 				Config cfg = configured.remove(played.name());
-				if (cfg==null) cfg = played.toConfig();
+				if (cfg == null) {
+					cfg = played.toConfig();
+				} else if (played.connectionOverridden()) {
+					cfg = mergeConnection(cfg, played);
+				}
 				String wsSub = (cfg.getWebsocketSubprotocol() != null && !cfg.getWebsocketSubprotocol().isBlank())
 						? cfg.getWebsocketSubprotocol()
 						: played.websocketSubprotocol();
+				List<WorldAccount> accounts = !played.accounts().isEmpty()
+						? played.accounts()
+						: (played.connectionOverridden() ? List.of() : legacyAccounts(cfg));
 				result.add(new KnownWorld(played.name(), cfg, played.lastPlayed(), played.timesPlayed(),
-						played.mssp(), played.msspUpdatedAt(), wsSub));
+						played.mssp(), played.msspUpdatedAt(), wsSub, accounts));
 			}
 		}
 		for (Entry<String,Config> e : configured.entrySet()) {
-			result.add(new KnownWorld(e.getKey(), e.getValue(), null, 0, null, null,
-					e.getValue() != null ? e.getValue().getWebsocketSubprotocol() : null));
+			Config cfg = e.getValue();
+			result.add(new KnownWorld(e.getKey(), cfg, null, 0, null, null,
+					cfg != null ? cfg.getWebsocketSubprotocol() : null, legacyAccounts(cfg)));
 		}
 		return result;
+	}
+
+	//-------------------------------------------------------------------
+	private static Config mergeConnection(Config base, PlayedWorld override) {
+		Config merged = new Config(base);
+		merged.setProtocol(override.protocol() != null ? override.protocol() : base.getProtocol());
+		merged.setServer(override.server());
+		merged.setPort(override.port());
+		merged.setUrl(override.url());
+		merged.setWebsocketSubprotocol(override.websocketSubprotocol());
+		merged.setServerEncoding(base.getServerEncoding());
+		merged.setDoesNotSendCR(base.getDoesNotSendCR());
+		merged.setDisableMXP(base.getDisableMXP());
+		merged.setDataDir(base.getDataDir());
+		return merged;
+	}
+
+	//-------------------------------------------------------------------
+	public boolean hasAccounts() {
+		return !accounts.isEmpty();
 	}
 
 	//-------------------------------------------------------------------

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -40,27 +41,44 @@ public class PlayHistory {
 
 	/**
 	 * One played or scanned world
-	 * @param name          Name of the world (key)
-	 * @param protocol      How to connect
-	 * @param server        Host name
-	 * @param port          Port
-	 * @param url           Full URL, if one was used (websocket, telnets) - may be NULL
-	 * @param lastPlayed    When the last session was started - may be NULL if only scanned
-	 * @param timesPlayed   Number of sessions started
-	 * @param mssp          Last received MSSP metadata - may be NULL
-	 * @param msspUpdatedAt When MSSP metadata was last received/updated - may be NULL
+	 * @param name                 Name of the world (key)
+	 * @param protocol             How to connect
+	 * @param server               Host name
+	 * @param port                 Port
+	 * @param url                  Full URL, if one was used (websocket, telnets) - may be NULL
+	 * @param lastPlayed           When the last session was started - may be NULL if only scanned
+	 * @param timesPlayed          Number of sessions started
+	 * @param mssp                 Last received MSSP metadata - may be NULL
+	 * @param msspUpdatedAt        When MSSP metadata was last received/updated - may be NULL
 	 * @param websocketSubprotocol Negotiated or configured WebSocket subprotocol (e.g. "muddown") - may be NULL
+	 * @param accounts             Stored login/password accounts for this world, sorted most-recently-used first
+	 * @param connectionOverridden TRUE if connection settings were explicitly edited in the UI
 	 */
 	public static record PlayedWorld(String name, SessionProtocol protocol, String server, int port, URI url,
-			Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+			Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol,
+			List<WorldAccount> accounts, boolean connectionOverridden) {
+
+		//-------------------------------------------------------------------
+		public PlayedWorld {
+			accounts = sortedAccounts(accounts);
+		}
 
 		//-------------------------------------------------------------------
 		/**
-		 * Backwards-compatible constructor without WebSocket subprotocol.
+		 * Backwards-compatible constructor without WebSocket subprotocol or accounts.
 		 */
 		public PlayedWorld(String name, SessionProtocol protocol, String server, int port, URI url,
 				Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt) {
-			this(name, protocol, server, port, url, lastPlayed, timesPlayed, mssp, msspUpdatedAt, null);
+			this(name, protocol, server, port, url, lastPlayed, timesPlayed, mssp, msspUpdatedAt, null, List.of(), false);
+		}
+
+		//-------------------------------------------------------------------
+		/**
+		 * Backwards-compatible constructor without accounts.
+		 */
+		public PlayedWorld(String name, SessionProtocol protocol, String server, int port, URI url,
+				Instant lastPlayed, int timesPlayed, MSSPInfo mssp, Instant msspUpdatedAt, String websocketSubprotocol) {
+			this(name, protocol, server, port, url, lastPlayed, timesPlayed, mssp, msspUpdatedAt, websocketSubprotocol, List.of(), false);
 		}
 
 		//-------------------------------------------------------------------
@@ -111,11 +129,25 @@ public class PlayHistory {
 	 * Remember that a session with the given world was started now
 	 */
 	public void recordPlay(String name, Config cfg) {
-		recordPlay(name, cfg, Instant.now());
+		recordPlay(name, cfg, null, Instant.now());
 	}
 
 	//-------------------------------------------------------------------
-	public synchronized void recordPlay(String name, Config cfg, Instant when) {
+	public void recordPlay(String name, Config cfg, Instant when) {
+		recordPlay(name, cfg, null, when);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Remember that a session with the given world and optional account login
+	 * was started now.
+	 */
+	public void recordPlay(String name, Config cfg, String login) {
+		recordPlay(name, cfg, login, Instant.now());
+	}
+
+	//-------------------------------------------------------------------
+	public synchronized void recordPlay(String name, Config cfg, String login, Instant when) {
 		PlayedWorld old = worlds.remove(name);
 		int count = (old!=null ? old.timesPlayed() : 0) + 1;
 		MSSPInfo mssp = old!=null ? old.mssp() : null;
@@ -123,7 +155,57 @@ public class PlayHistory {
 		String wsSub = (cfg.getWebsocketSubprotocol()!=null && !cfg.getWebsocketSubprotocol().isBlank())
 				? cfg.getWebsocketSubprotocol()
 				: (old!=null ? old.websocketSubprotocol() : null);
-		worlds.put(name, new PlayedWorld(name, cfg.getProtocol(), cfg.getServer(), cfg.getPort(), cfg.getUrl(), when, count, mssp, msspAt, wsSub));
+		List<WorldAccount> accounts = old != null ? old.accounts() : List.of();
+		if (login != null && !login.isBlank()) {
+			accounts = markAccountUsed(accounts, login.trim(), when);
+		}
+		boolean overridden = old != null && old.connectionOverridden();
+		worlds.put(name, new PlayedWorld(name, cfg.getProtocol(), cfg.getServer(), cfg.getPort(), cfg.getUrl(),
+				when, count, mssp, msspAt, wsSub, accounts, overridden));
+		save();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Update the last-used timestamp for a saved account of the given world.
+	 */
+	public void recordAccountUse(String name, String login) {
+		recordAccountUse(name, login, Instant.now());
+	}
+
+	//-------------------------------------------------------------------
+	public synchronized void recordAccountUse(String name, String login, Instant when) {
+		if (name == null || name.isBlank() || login == null || login.isBlank()) return;
+		PlayedWorld old = worlds.get(name);
+		if (old == null) return;
+		List<WorldAccount> updated = markAccountUsed(old.accounts(), login.trim(), when);
+		worlds.put(name, new PlayedWorld(old.name(), old.protocol(), old.server(), old.port(), old.url(),
+				old.lastPlayed(), old.timesPlayed(), old.mssp(), old.msspUpdatedAt(),
+				old.websocketSubprotocol(), updated, old.connectionOverridden()));
+		save();
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Update connection settings and saved accounts for a world while keeping
+	 * play statistics and MSSP metadata intact.
+	 */
+	public synchronized void updateWorldSettings(String name, Config cfg, List<WorldAccount> accounts) {
+		if (name == null || name.isBlank() || cfg == null) return;
+		PlayedWorld old = worlds.get(name);
+		SessionProtocol proto = cfg.getProtocol() != null ? cfg.getProtocol() : SessionProtocol.TELNET;
+		String server = cfg.getServer();
+		int port = cfg.getPort();
+		URI url = cfg.getUrl();
+		String wsSub = (cfg.getWebsocketSubprotocol() != null && !cfg.getWebsocketSubprotocol().isBlank())
+				? cfg.getWebsocketSubprotocol().trim()
+				: null;
+		Instant lastPlayed = old != null ? old.lastPlayed() : null;
+		int timesPlayed = old != null ? old.timesPlayed() : 0;
+		MSSPInfo mssp = old != null ? old.mssp() : null;
+		Instant msspAt = old != null ? old.msspUpdatedAt() : null;
+		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed,
+				mssp, msspAt, wsSub, accounts, true));
 		save();
 	}
 
@@ -149,7 +231,10 @@ public class PlayHistory {
 		String wsSub = (old != null && old.websocketSubprotocol() != null)
 				? old.websocketSubprotocol()
 				: (cfg != null ? cfg.getWebsocketSubprotocol() : null);
-		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed, mssp, when, wsSub));
+		List<WorldAccount> accounts = old != null ? old.accounts() : List.of();
+		boolean overridden = old != null && old.connectionOverridden();
+		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed,
+				mssp, when, wsSub, accounts, overridden));
 		save();
 	}
 
@@ -170,7 +255,10 @@ public class PlayHistory {
 		int timesPlayed = old != null ? old.timesPlayed() : 0;
 		MSSPInfo mssp = old != null ? old.mssp() : null;
 		Instant msspAt = old != null ? old.msspUpdatedAt() : null;
-		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed, mssp, msspAt, subprotocol));
+		List<WorldAccount> accounts = old != null ? old.accounts() : List.of();
+		boolean overridden = old != null && old.connectionOverridden();
+		worlds.put(name, new PlayedWorld(name, proto, server, port, url, lastPlayed, timesPlayed,
+				mssp, msspAt, subprotocol, accounts, overridden));
 		save();
 	}
 
@@ -207,11 +295,66 @@ public class PlayHistory {
 				MSSPInfo mssp = o.has("mssp") ? readMSSP(o.get("mssp")) : null;
 				Instant msspAt = o.has("msspUpdatedAt") ? Instant.parse(o.get("msspUpdatedAt").getAsString()) : null;
 				String wsSub = o.has("websocketSubprotocol") ? o.get("websocketSubprotocol").getAsString() : null;
-				worlds.put(name, new PlayedWorld(name, proto, server, port, url, last, count, mssp, msspAt, wsSub));
+				List<WorldAccount> accounts = o.has("accounts") ? readAccounts(o.get("accounts")) : List.of();
+				boolean overridden = o.has("connectionOverridden") && o.get("connectionOverridden").getAsBoolean();
+				worlds.put(name, new PlayedWorld(name, proto, server, port, url, last, count, mssp, msspAt, wsSub, accounts, overridden));
 			} catch (RuntimeException ex) {
 				logger.log(Level.WARNING, "Ignore invalid history entry "+o+": "+ex);
 			}
 		}
+	}
+
+	//-------------------------------------------------------------------
+	private static List<WorldAccount> readAccounts(JsonElement elem) {
+		if (elem == null || !elem.isJsonArray()) return List.of();
+		List<WorldAccount> list = new ArrayList<>();
+		for (JsonElement item : elem.getAsJsonArray()) {
+			if (!item.isJsonObject()) continue;
+			JsonObject ao = item.getAsJsonObject();
+			try {
+				String login = ao.has("login") ? ao.get("login").getAsString() : null;
+				if (login == null || login.isBlank()) continue;
+				String password = ao.has("password") && !ao.get("password").isJsonNull()
+						? ao.get("password").getAsString()
+						: "";
+				Instant lastUsed = ao.has("lastUsed") && !ao.get("lastUsed").isJsonNull()
+						? Instant.parse(ao.get("lastUsed").getAsString())
+						: null;
+				list.add(new WorldAccount(login, password, lastUsed));
+			} catch (RuntimeException ex) {
+				logger.log(Level.WARNING, "Ignore invalid account entry "+ao+": "+ex);
+			}
+		}
+		return sortedAccounts(list);
+	}
+
+	//-------------------------------------------------------------------
+	private static List<WorldAccount> sortedAccounts(List<WorldAccount> accounts) {
+		if (accounts == null || accounts.isEmpty()) return List.of();
+		List<WorldAccount> copy = new ArrayList<>();
+		for (WorldAccount acc : accounts) {
+			if (acc != null) copy.add(acc);
+		}
+		copy.sort(WorldAccount.MOST_RECENT_FIRST);
+		return List.copyOf(copy);
+	}
+
+	//-------------------------------------------------------------------
+	private static List<WorldAccount> markAccountUsed(List<WorldAccount> accounts, String login, Instant when) {
+		List<WorldAccount> updated = new ArrayList<>();
+		boolean found = false;
+		for (WorldAccount acc : accounts) {
+			if (acc.login().equals(login)) {
+				updated.add(acc.withLastUsed(when));
+				found = true;
+			} else {
+				updated.add(acc);
+			}
+		}
+		if (!found) {
+			return accounts;
+		}
+		return sortedAccounts(updated);
 	}
 
 	//-------------------------------------------------------------------
@@ -263,6 +406,24 @@ public class PlayHistory {
 			if (w.websocketSubprotocol()!=null && !w.websocketSubprotocol().isBlank()) {
 				o.addProperty("websocketSubprotocol", w.websocketSubprotocol());
 			}
+			if (w.connectionOverridden()) {
+				o.addProperty("connectionOverridden", true);
+			}
+			if (!w.accounts().isEmpty()) {
+				JsonArray accArray = new JsonArray();
+				for (WorldAccount acc : w.accounts()) {
+					JsonObject ao = new JsonObject();
+					ao.addProperty("login", acc.login());
+					if (acc.password() != null && !acc.password().isEmpty()) {
+						ao.addProperty("password", acc.password());
+					}
+					if (acc.lastUsed() != null) {
+						ao.addProperty("lastUsed", acc.lastUsed().toString());
+					}
+					accArray.add(ao);
+				}
+				o.add("accounts", accArray);
+			}
 			array.add(o);
 		}
 		return new GsonBuilder().setPrettyPrinting().create().toJson(array);
@@ -275,9 +436,20 @@ public class PlayHistory {
 			Files.createDirectories(file.toAbsolutePath().getParent());
 			Path tmp = file.resolveSibling(file.getFileName()+".tmp");
 			Files.writeString(tmp, toJson(), StandardCharsets.UTF_8);
+			restrictPermissions(tmp);
 			Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			restrictPermissions(file);
 		} catch (IOException e) {
 			logger.log(Level.WARNING, "Cannot write play history "+file, e);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private static void restrictPermissions(Path path) {
+		try {
+			Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
+		} catch (UnsupportedOperationException | IOException ignored) {
+			// Non-POSIX filesystem (e.g. Windows)
 		}
 	}
 

@@ -74,4 +74,42 @@ public class PlayHistoryTest {
 		assertEquals(List.of("23", "4000"), w.mssp().getAll("PORT"));
 		assertEquals(4443, w.mssp().sslPort().getAsInt());
 	}
+
+	@Test
+	public void persistsAndSortsAccountsAndSettings(@TempDir Path dir) {
+		Path file = dir.resolve(PlayHistory.FILE_NAME);
+		PlayHistory h = new PlayHistory(file);
+		h.recordPlay("myworld", cfg("old.example", 4000), Instant.parse("2026-03-01T10:00:00Z"));
+
+		Config updated = cfg("new.example", 4444);
+		List<WorldAccount> accounts = List.of(
+				new WorldAccount("alice", "pw1", Instant.parse("2026-03-01T12:00:00Z")),
+				new WorldAccount("bob", "pw2", null),
+				new WorldAccount("charlie", "pw3", Instant.parse("2026-03-02T12:00:00Z")));
+		h.updateWorldSettings("myworld", updated, accounts);
+
+		PlayHistory.PlayedWorld w = h.get("myworld").orElseThrow();
+		assertEquals("new.example", w.server());
+		assertEquals(4444, w.port());
+		assertEquals(true, w.connectionOverridden());
+		assertEquals(1, w.timesPlayed());
+		assertEquals(List.of("charlie", "alice", "bob"), w.accounts().stream().map(WorldAccount::login).toList());
+
+		// Connecting as "bob" promotes bob to the top and preserves accounts across recordPlay
+		h.recordPlay("myworld", updated, "bob", Instant.parse("2026-03-03T12:00:00Z"));
+
+		PlayHistory reread = new PlayHistory(file);
+		PlayHistory.PlayedWorld rw = reread.get("myworld").orElseThrow();
+		assertEquals(2, rw.timesPlayed());
+		assertEquals(true, rw.connectionOverridden());
+		assertEquals(List.of("bob", "charlie", "alice"), rw.accounts().stream().map(WorldAccount::login).toList());
+		assertEquals("pw2", rw.accounts().get(0).password());
+		assertEquals(Instant.parse("2026-03-03T12:00:00Z"), rw.accounts().get(0).lastUsed());
+
+		// recordAccountUse reorders as well
+		reread.recordAccountUse("myworld", "alice", Instant.parse("2026-03-04T12:00:00Z"));
+		PlayHistory reread2 = new PlayHistory(file);
+		assertEquals(List.of("alice", "bob", "charlie"),
+				reread2.get("myworld").orElseThrow().accounts().stream().map(WorldAccount::login).toList());
+	}
 }

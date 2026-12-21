@@ -21,11 +21,14 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.scene.shape.SVGPath;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -36,6 +39,9 @@ import javafx.stage.Window;
  */
 @SuppressWarnings("deprecation")
 public class AllWorldsWindow extends Stage {
+
+	public static final String GEAR_SVG =
+			"M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.05 7.05 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7.05 7.05 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.05.71 1.62.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54a7.05 7.05 0 0 0 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z";
 
 	private final ObservableList<KnownWorld> allWorlds;
 	private final Button btnRescan;
@@ -48,7 +54,7 @@ public class AllWorldsWindow extends Stage {
 	 * @param onConnect Called (after the window closed) for the chosen world
 	 */
 	public AllWorldsWindow(Window owner, List<KnownWorld> worlds, Consumer<KnownWorld> onConnect) {
-		this(owner, worlds, onConnect, null);
+		this(owner, worlds, onConnect, null, null);
 	}
 
 	//-------------------------------------------------------------------
@@ -59,6 +65,19 @@ public class AllWorldsWindow extends Stage {
 	 * @param onRescan  Optional action triggered by the Rescan button
 	 */
 	public AllWorldsWindow(Window owner, List<KnownWorld> worlds, Consumer<KnownWorld> onConnect, Runnable onRescan) {
+		this(owner, worlds, onConnect, onRescan, null);
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * @param owner      Window to take the theme from
+	 * @param worlds     Worlds to show
+	 * @param onConnect  Called (after the window closed) for the chosen world
+	 * @param onRescan   Optional action triggered by the Rescan button
+	 * @param onSettings Optional action triggered by a row's Settings button
+	 */
+	public AllWorldsWindow(Window owner, List<KnownWorld> worlds, Consumer<KnownWorld> onConnect,
+			Runnable onRescan, Consumer<KnownWorld> onSettings) {
 		initOwner(owner);
 		initModality(Modality.WINDOW_MODAL);
 		setTitle(Localization.getString("allworlds.title"));
@@ -90,7 +109,7 @@ public class AllWorldsWindow extends Stage {
 		allWorlds = FXCollections.observableArrayList(worlds);
 		FilteredList<KnownWorld> filtered = new FilteredList<>(allWorlds, _ -> true);
 		ListView<KnownWorld> list = new ListView<>(filtered);
-		list.setCellFactory(_ -> new KnownWorldCell());
+		list.setCellFactory(_ -> new KnownWorldCell(onSettings));
 		VBox.setVgrow(list, Priority.ALWAYS);
 		tfFilter.textProperty().addListener((_, _, text) -> {
 			String needle = text==null ? "" : text.trim().toLowerCase(Locale.ROOT);
@@ -123,19 +142,37 @@ public class AllWorldsWindow extends Stage {
 		content.getStyleClass().add("app-layout");
 
 		Scene scene = new Scene(content, 720, 720);
-		// Same look as the main window
-		if (owner!=null && owner.getScene()!=null) {
-			Scene main = owner.getScene();
-			scene.getStylesheets().setAll(main.getStylesheets());
-			if (main.getRoot()!=null) {
-				main.getRoot().getStyleClass().stream()
-					.filter(s -> s.startsWith("theme-"))
-					.forEach(content.getStyleClass()::add);
-			}
-			scene.getPreferences().setColorScheme(main.getPreferences().getColorScheme());
-		}
+		WorldSettingsDialog.applyTheme(scene, content, owner);
 		scene.setOnKeyPressed(ev -> { if (ev.getCode()==KeyCode.ESCAPE) close(); });
 		setScene(scene);
+	}
+
+	//-------------------------------------------------------------------
+	public static Button createSettingsButton(Runnable action) {
+		SVGPath gear = new SVGPath();
+		gear.setContent(GEAR_SVG);
+		gear.setScaleX(0.7);
+		gear.setScaleY(0.7);
+		gear.getStyleClass().add("rr-icon-svg");
+
+		Button btn = new Button();
+		btn.setGraphic(gear);
+		btn.setTooltip(new Tooltip(Localization.getString("button.settings.tooltip")));
+		btn.setAccessibleText(Localization.getString("button.settings.tooltip"));
+		btn.getStyleClass().addAll(Styles.FLAT, "rr-icon-button", "rr-settings-button");
+		btn.setFocusTraversable(false);
+		btn.addEventFilter(MouseEvent.MOUSE_CLICKED, MouseEvent::consume);
+		btn.addEventFilter(KeyEvent.KEY_PRESSED, ev -> {
+			if (ev.getCode() == KeyCode.ENTER || ev.getCode() == KeyCode.SPACE) {
+				ev.consume();
+				action.run();
+			}
+		});
+		btn.setOnAction(ev -> {
+			ev.consume();
+			action.run();
+		});
+		return btn;
 	}
 
 	//-------------------------------------------------------------------
@@ -154,6 +191,12 @@ public class AllWorldsWindow extends Stage {
 
 	//-------------------------------------------------------------------
 	private static class KnownWorldCell extends ListCell<KnownWorld> {
+		private final Consumer<KnownWorld> onSettings;
+
+		KnownWorldCell(Consumer<KnownWorld> onSettings) {
+			this.onSettings = onSettings;
+		}
+
 		@Override
 		protected void updateItem(KnownWorld item, boolean empty) {
 			super.updateItem(item, empty);
@@ -176,6 +219,9 @@ public class AllWorldsWindow extends Stage {
 			Region spacer = new Region();
 			HBox.setHgrow(spacer, Priority.ALWAYS);
 			HBox row = new HBox(12, WorldIcons.slot(item.name(), item.mssp(), 40), details, spacer, lbPlayed);
+			if (onSettings != null) {
+				row.getChildren().add(createSettingsButton(() -> onSettings.accept(item)));
+			}
 			row.setAlignment(Pos.CENTER_LEFT);
 			setGraphic(row);
 		}
