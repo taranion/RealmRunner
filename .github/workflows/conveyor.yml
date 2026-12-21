@@ -51,7 +51,7 @@ jobs:
         env:
           CONVEYOR_PASSPHRASE: ${{ secrets.CONVEYOR_PASSPHRASE }}
         with:
-          command: make copied-site --output-dir=RealmRunner_JFX/output
+          command: make site --output-dir=RealmRunner_JFX/output
           signing_key: ${{ secrets.CONVEYOR_SIGNING_KEY }}
           agree_to_license: 1
           extra_flags: -f RealmRunner_JFX/conveyor.conf -Kapp.version=${{ steps.version.outputs.app }} --passphrase=env:CONVEYOR_PASSPHRASE --parallelism=2

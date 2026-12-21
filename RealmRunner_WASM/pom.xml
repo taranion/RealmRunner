@@ -26,8 +26,8 @@
 
     <!-- GraalVM Web Image JavaScript Interop API -->
     <dependency>
-      <groupId>org.graalvm.webimage</groupId>
-      <artifactId>api</artifactId>
+      <groupId>org.graalvm.sdk</groupId>
+      <artifactId>webimage-preview</artifactId>
       <version>25.2.4</version>
       <scope>provided</scope>
     </dependency>

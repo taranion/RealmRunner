@@ -11,6 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.prelle.mudevents.PipeEvent;
 import org.prelle.mudevents.StartEvent;
@@ -21,6 +22,7 @@ import de.log4j.mudclient.TestTerminal;
 /**
  * Live integration test against the public MUDdown server at wss://muddown.com/ws.
  */
+@Tag("live")
 public class LiveMuddownServerTest {
 
 	private static final URI MUDDOWN_URI = URI.create("wss://muddown.com/ws");

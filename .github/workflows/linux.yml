@@ -39,7 +39,7 @@ jobs:
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ../settings.xml clean install -Dgpg.skip -DskipTests
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install -Dgpg.skip -DskipTests -pl '!RealmRunner_JFX'
+      run: mvn -U -B -s settings.xml clean install -Dgpg.skip -DexcludedGroups=live -pl '!RealmRunner_JFX'
 
     - name: Compile fat jar
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml clean package
