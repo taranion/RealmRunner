@@ -26,3 +26,4 @@ replay_pid*
 /.project
 /output-test-jvm/
 /RealmRunner_Vaadin/
+/RealmRunner_Web/

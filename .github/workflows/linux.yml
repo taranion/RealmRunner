@@ -20,26 +20,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: checkout sources
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: setup-graalvm-ce
-      uses: gluonhq/setup-graalvm@master
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      uses: graalvm/setup-graalvm@v1
       with:
-         # GraalVM version. Default: latest
-         graalvm: 'latest'
-         # Java version. Since GraalVM 22, either java11, java17 or java23. Before GraalVM 22, empty. Default: java23
-         jdk: 'java23'
-         # Architecture flag. Available options are 'x86_64' (default) and 'aarch64'. The latter is available for M1 runners starting GraalVM 22.1.
-         arch: 'x86_64'
+        version: '25.0'
+        distribution: 'graalvm'
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        native-image-job-reports: 'true'
+
 
     - name: Set Release version env variable
       run: |
         echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
-    - name: Compile GraphicMUD
-      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ../settings.xml clean install -Dgpg.skip -DskipTests
+#    - name: Compile GraphicMUD
+#      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ../settings.xml clean install -Dgpg.skip -DskipTests
 
     - name: Compile dependencies
       run: mvn -U -B -s settings.xml clean install -Dgpg.skip
