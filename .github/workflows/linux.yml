@@ -25,7 +25,7 @@ jobs:
     - name: setup-graalvm-ce
       uses: graalvm/setup-graalvm@v1
       with:
-        version: '25.0'
+        version: '27.0'
         distribution: 'graalvm'
         github-token: ${{ secrets.GITHUB_TOKEN }}
         native-image-job-reports: 'true'
