@@ -42,7 +42,7 @@ jobs:
       run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-DexcludedGroups=live" -pl '!RealmRunner_JFX' ; mkdir artifacts
+      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" -pl '!RealmRunner_JFX' ; mkdir artifacts
 
 #    - name: Compile GraphicMUD
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
@@ -94,7 +94,7 @@ jobs:
       run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-DexcludedGroups=live" ; mkdir artifacts
+      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" ; mkdir artifacts
 
 #    - name: Compile GraphicMUD
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
