@@ -307,19 +307,29 @@ public class WelcomePane extends ScrollPane {
 	}
 
 	//-------------------------------------------------------------------
+	private org.prelle.mudclient.jfx.shell.OverlayHost overlayHost;
+
+	//-------------------------------------------------------------------
+	public void setOverlayHost(org.prelle.mudclient.jfx.shell.OverlayHost overlayHost) {
+		this.overlayHost = overlayHost;
+	}
+
+	//-------------------------------------------------------------------
 	private void openAllWorlds() {
-		AllWorldsWindow win = new AllWorldsWindow(
+		AllWorldsWindow[] ref = new AllWorldsWindow[1];
+		AllWorldsWindow win = AllWorldsWindow.showDialog(
 				getScene()!=null ? getScene().getWindow() : null,
+				overlayHost,
 				worlds,
 				this::playOrPickAccount,
 				onRescan,
-				this::openSettings);
+				this::openSettings,
+				() -> {
+					if (openAllWorlds == ref[0]) openAllWorlds = null;
+				});
+		ref[0] = win;
 		win.setScanState(scanning, lastScanStatus);
-		win.setOnHidden(_ -> {
-			if (openAllWorlds == win) openAllWorlds = null;
-		});
 		openAllWorlds = win;
-		win.show();
 	}
 
 	//-------------------------------------------------------------------
@@ -338,24 +348,24 @@ public class WelcomePane extends ScrollPane {
 			play(w);
 			return;
 		}
-		AccountPickerDialog picker = new AccountPickerDialog(
+		AccountPickerDialog.showDialog(
 				getScene()!=null ? getScene().getWindow() : null,
+				overlayHost,
 				w,
 				account -> playWithAccount(w, account));
-		picker.show();
 	}
 
 	//-------------------------------------------------------------------
 	private void openSettings(KnownWorld w) {
-		WorldSettingsDialog dlg = new WorldSettingsDialog(
+		WorldSettingsDialog.showDialog(
 				getScene()!=null ? getScene().getWindow() : null,
+				overlayHost,
 				w,
 				(updatedCfg, accounts) -> {
 					if (onSettingsSaved != null) {
 						onSettingsSaved.save(w.name(), updatedCfg, accounts);
 					}
 				});
-		dlg.show();
 	}
 
 	//-------------------------------------------------------------------

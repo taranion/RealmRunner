@@ -3,6 +3,7 @@ package org.prelle.mudclient.jfx.welcome;
 import java.util.List;
 import java.util.function.Consumer;
 
+import org.prelle.mudclient.jfx.shell.OverlayHost;
 import org.prelle.realmrunner.network.WorldAccount;
 
 import com.graphicmud.Localization;
@@ -34,6 +35,32 @@ public class AccountPickerDialog extends Stage {
 
 	//-------------------------------------------------------------------
 	/**
+	 * Opens the picker as an in-scene overlay when {@code overlayHost} is provided
+	 * (Gamepad mode), or as a classic OS {@link Stage} on desktop.
+	 */
+	public static void showDialog(Window owner, OverlayHost overlayHost, KnownWorld world, Consumer<WorldAccount> onSelect) {
+		if (overlayHost != null) {
+			Button[] focusTarget = new Button[1];
+			VBox content = buildContent(world, onSelect, overlayHost::closeTopOverlay, focusTarget);
+			content.setPrefWidth(380);
+			content.getStyleClass().add("gamepad-drawer");
+			content.setOnKeyPressed(ev -> {
+				if (ev.getCode() == KeyCode.ESCAPE) {
+					overlayHost.closeTopOverlay();
+					ev.consume();
+				}
+			});
+			overlayHost.showOverlay(content, null);
+			if (focusTarget[0] != null) {
+				focusTarget[0].requestFocus();
+			}
+			return;
+		}
+		new AccountPickerDialog(owner, world, onSelect).show();
+	}
+
+	//-------------------------------------------------------------------
+	/**
 	 * @param owner    Parent window to inherit styling from
 	 * @param world    World to connect to
 	 * @param onSelect Called with the chosen account, or NULL for manual login
@@ -43,6 +70,29 @@ public class AccountPickerDialog extends Stage {
 		initModality(Modality.WINDOW_MODAL);
 		setTitle(String.format(Localization.getString("picker.title"), world.name()));
 
+		Button[] focusTarget = new Button[1];
+		VBox root = buildContent(world, onSelect, this::close, focusTarget);
+		root.getStyleClass().add("app-layout");
+
+		Scene scene = new Scene(root, 360, Region.USE_COMPUTED_SIZE);
+		WorldSettingsDialog.applyTheme(scene, root, owner);
+		scene.setOnKeyPressed(ev -> {
+			if (ev.getCode() == KeyCode.ESCAPE) {
+				close();
+			}
+		});
+		setScene(scene);
+		setResizable(false);
+		sizeToScene();
+
+		if (focusTarget[0] != null) {
+			Button toFocus = focusTarget[0];
+			setOnShown(_ -> toFocus.requestFocus());
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private static VBox buildContent(KnownWorld world, Consumer<WorldAccount> onSelect, Runnable closeAction, Button[] focusOut) {
 		Label lbTitle = new Label(world.name());
 		lbTitle.getStyleClass().add(Styles.TITLE_4);
 		Label lbAddr = new Label(world.address());
@@ -59,11 +109,14 @@ public class AccountPickerDialog extends Stage {
 		for (int i = 0; i < accounts.size(); i++) {
 			WorldAccount acc = accounts.get(i);
 			Button btn = createAccountButton(acc, i == 0, () -> {
-				close();
+				closeAction.run();
 				onSelect.accept(acc);
 			});
 			if (firstBtn == null) firstBtn = btn;
 			accountList.getChildren().add(btn);
+		}
+		if (focusOut != null && focusOut.length > 0) {
+			focusOut[0] = firstBtn;
 		}
 
 		ScrollPane scroll = new ScrollPane(accountList);
@@ -76,29 +129,13 @@ public class AccountPickerDialog extends Stage {
 		btnManual.getStyleClass().add(Styles.BUTTON_OUTLINED);
 		btnManual.setMaxWidth(Double.MAX_VALUE);
 		btnManual.setOnAction(_ -> {
-			close();
+			closeAction.run();
 			onSelect.accept(null);
 		});
 
 		VBox root = new VBox(12, header, new Separator(), lbHeading, scroll, new Separator(), btnManual);
 		root.setPadding(new Insets(18));
-		root.getStyleClass().add("app-layout");
-
-		Scene scene = new Scene(root, 360, Region.USE_COMPUTED_SIZE);
-		WorldSettingsDialog.applyTheme(scene, root, owner);
-		scene.setOnKeyPressed(ev -> {
-			if (ev.getCode() == KeyCode.ESCAPE) {
-				close();
-			}
-		});
-		setScene(scene);
-		setResizable(false);
-		sizeToScene();
-
-		if (firstBtn != null) {
-			Button toFocus = firstBtn;
-			setOnShown(_ -> toFocus.requestFocus());
-		}
+		return root;
 	}
 
 	//-------------------------------------------------------------------

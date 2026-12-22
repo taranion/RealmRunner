@@ -795,6 +795,43 @@ public class MUDSession implements MUDEventProcessor {
 		}
 	}
 
+	//-------------------------------------------------------------------
+	/**
+	 * Send raw bytes (e.g. ANSI cursor escape sequences like {@code ESC [ A})
+	 * directly to the remote server without adding a newline or local echo.
+	 */
+	public void sendRawBytes(byte[] data) {
+		if (pipeline == null || data == null || data.length == 0 || closed) {
+			return;
+		}
+		pipeline.fireSend(new org.prelle.mudevents.BinaryDataEvent(data));
+	}
+
+	//-------------------------------------------------------------------
+	private volatile boolean serverEchoActive;
+	private volatile boolean sgaActive;
+	private volatile boolean linemodeActive;
+
+	/**
+	 * Updates negotiated Telnet option states used to distinguish line mode
+	 * from character-at-a-time mode.
+	 */
+	public void updateTelnetInputOption(int optionCode, boolean active) {
+		switch (optionCode) {
+			case 1 -> serverEchoActive = active;   // ECHO
+			case 3 -> sgaActive = active;          // SGA (Suppress Go Ahead)
+			case 34 -> linemodeActive = active;    // LINEMODE
+			default -> { }
+		}
+	}
+
+	/**
+	 * @return {@code true} when negotiated Telnet options indicate character-at-a-time mode
+	 */
+	public boolean isCharacterMode() {
+		return !linemodeActive && (serverEchoActive || sgaActive);
+	}
+
 	@Override
 	public List<PipeEvent> onReceiveFromRemote(PipeEvent event) {
 		logger.log(Level.INFO, "MUDSession.apply: "+event.getClass().getSimpleName());

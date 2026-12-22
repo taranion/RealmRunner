@@ -1,0 +1,144 @@
+/* RealmRunner Gamepad / Steam Deck Stylesheet
+ * Layered on top of realmrunner.css and the active AtlantaFX theme.
+ * Uses only AtlantaFX semantic color tokens (-color-bg-*, -color-fg-*, -color-accent-*, -color-border-*).
+ */
+
+.gamepad-layout {
+    -fx-font-size: 15px;
+}
+
+.gamepad-topbar {
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: transparent transparent -color-border-muted transparent;
+    -fx-border-width: 0 0 1px 0;
+    -fx-min-height: 48px;
+}
+
+.gamepad-topbar-title {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+}
+
+.gamepad-hud-button {
+    -fx-min-height: 44px;
+    -fx-min-width: 44px;
+    -fx-padding: 8px 16px;
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-background-color: -color-bg-default;
+    -fx-text-fill: -color-fg-default;
+    -fx-border-color: -color-border-default;
+    -fx-border-width: 1px;
+    -fx-border-radius: 8px;
+    -fx-background-radius: 8px;
+}
+
+.gamepad-hud-button:focused,
+.gamepad-control:focused,
+.gamepad-quick-item:focused {
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-width: 2.5px;
+    -fx-effect: dropshadow(gaussian, -color-accent-subtle, 8, 0.4, 0, 0);
+}
+
+.gamepad-hud-button:hover {
+    -fx-background-color: -color-neutral-subtle;
+}
+
+.gamepad-hud-button.danger {
+    -fx-text-fill: -color-danger-fg;
+    -fx-border-color: -color-danger-muted;
+}
+
+.rr-overlay-backdrop {
+    -fx-background-color: rgba(0, 0, 0, 0.55);
+}
+
+.gamepad-drawer {
+    -fx-background-color: -color-bg-overlay;
+    -fx-border-color: -color-border-default;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 12px;
+    -fx-background-radius: 12px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.45), 24, 0.25, 0, 8);
+}
+
+.gamepad-drawer-title {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+}
+
+.gamepad-hint-label {
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+.gamepad-quick-grid {
+    -fx-padding: 18px;
+    -fx-background-color: -color-bg-overlay;
+    -fx-border-color: -color-border-default;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 14px;
+    -fx-background-radius: 14px;
+}
+
+.gamepad-quick-item {
+    -fx-min-width: 130px;
+    -fx-min-height: 52px;
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-background-color: -color-bg-subtle;
+    -fx-text-fill: -color-fg-default;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-width: 1.5px;
+    -fx-border-radius: 10px;
+    -fx-background-radius: 10px;
+}
+
+.gamepad-action-bar {
+    -fx-background-color: -color-bg-subtle;
+    -fx-border-color: -color-border-muted transparent transparent transparent;
+    -fx-border-width: 1px 0 0 0;
+    -fx-min-height: 44px;
+    -fx-padding: 6px 12px;
+}
+
+.gamepad-glyph {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-accent-fg;
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: -color-accent-muted;
+    -fx-border-radius: 5px;
+    -fx-background-radius: 5px;
+    -fx-padding: 2px 7px;
+}
+
+.gamepad-action-label {
+    -fx-font-size: 13px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.gamepad-layout .tab-pane .tab {
+    -fx-min-height: 40px;
+    -fx-padding: 4px 14px;
+}
+
+.gamepad-layout .text-field {
+    -fx-min-height: 44px;
+    -fx-font-size: 15px;
+}
+
+.gamepad-layout .entity-card,
+.gamepad-layout .room-entity-card {
+    -fx-min-height: 44px;
+}
+
+.entity-card-selected,
+.room-entity-card.entity-card-selected {
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-width: 2px;
+    -fx-background-color: -color-accent-subtle;
+}

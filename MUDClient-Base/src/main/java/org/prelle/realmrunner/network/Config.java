@@ -1,6 +1,9 @@
 package org.prelle.realmrunner.network;
 
 import java.net.URI;
+import java.util.Map;
+
+import org.prelle.realmrunner.input.SessionInputMode;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -23,6 +26,10 @@ public class Config extends AbstractConfig {
 	private Boolean doesNotSendCR;
 	private URI url;
 	private String websocketSubprotocol;
+	/** Optional per-world command overrides keyed by {@code InputAction} name. */
+	private Map<String, String> directionCommands;
+	/** Optional override for line vs character-at-a-time directional input. */
+	private SessionInputMode inputMode = SessionInputMode.AUTO;
 
 	//-------------------------------------------------------------------
 	/**

@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
+import org.prelle.mudclient.jfx.shell.OverlayHost;
+
 import com.graphicmud.Localization;
 
 import atlantafx.base.theme.Styles;
@@ -44,8 +46,49 @@ public class AllWorldsWindow extends Stage {
 			"M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.05 7.05 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7.05 7.05 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.05.71 1.62.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54a7.05 7.05 0 0 0 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z";
 
 	private final ObservableList<KnownWorld> allWorlds;
-	private final Button btnRescan;
-	private final Label lbScanStatus;
+	private Button btnRescan;
+	private Label lbScanStatus;
+
+	//-------------------------------------------------------------------
+	/**
+	 * Opens the worlds list as an in-scene overlay when {@code overlayHost} is provided
+	 * (Gamepad mode), or as a classic OS {@link Stage} on desktop.
+	 */
+	public static AllWorldsWindow showDialog(
+			Window owner,
+			OverlayHost overlayHost,
+			List<KnownWorld> worlds,
+			Consumer<KnownWorld> onConnect,
+			Runnable onRescan,
+			Consumer<KnownWorld> onSettings,
+			Runnable onClosed) {
+		if (overlayHost != null) {
+			AllWorldsWindow holder = new AllWorldsWindow(worlds);
+			VBox content = holder.buildContent(onConnect, onRescan, onSettings, overlayHost::closeTopOverlay);
+			content.setPrefWidth(760);
+			content.setPrefHeight(600);
+			content.getStyleClass().add("gamepad-drawer");
+			content.setOnKeyPressed(ev -> {
+				if (ev.getCode() == KeyCode.ESCAPE) {
+					overlayHost.closeTopOverlay();
+					ev.consume();
+				}
+			});
+			overlayHost.showOverlay(content, onClosed);
+			return holder;
+		}
+		AllWorldsWindow win = new AllWorldsWindow(owner, worlds, onConnect, onRescan, onSettings);
+		if (onClosed != null) {
+			win.setOnHidden(_ -> onClosed.run());
+		}
+		win.show();
+		return win;
+	}
+
+	//-------------------------------------------------------------------
+	private AllWorldsWindow(List<KnownWorld> worlds) {
+		this.allWorlds = FXCollections.observableArrayList(worlds);
+	}
 
 	//-------------------------------------------------------------------
 	/**
@@ -82,6 +125,22 @@ public class AllWorldsWindow extends Stage {
 		initModality(Modality.WINDOW_MODAL);
 		setTitle(Localization.getString("allworlds.title"));
 
+		allWorlds = FXCollections.observableArrayList(worlds);
+		VBox content = buildContent(onConnect, onRescan, onSettings, this::close);
+		content.getStyleClass().add("app-layout");
+
+		Scene scene = new Scene(content, 720, 720);
+		WorldSettingsDialog.applyTheme(scene, content, owner);
+		scene.setOnKeyPressed(ev -> { if (ev.getCode()==KeyCode.ESCAPE) close(); });
+		setScene(scene);
+	}
+
+	//-------------------------------------------------------------------
+	private VBox buildContent(
+			Consumer<KnownWorld> onConnect,
+			Runnable onRescan,
+			Consumer<KnownWorld> onSettings,
+			Runnable closeAction) {
 		Label lbTitle = new Label(Localization.getString("allworlds.title"));
 		lbTitle.getStyleClass().add(Styles.TITLE_3);
 		lbScanStatus = new Label();
@@ -106,7 +165,6 @@ public class AllWorldsWindow extends Stage {
 		HBox header = new HBox(12, titleBox, spacer, btnRescan, tfFilter);
 		header.setAlignment(Pos.CENTER_LEFT);
 
-		allWorlds = FXCollections.observableArrayList(worlds);
 		FilteredList<KnownWorld> filtered = new FilteredList<>(allWorlds, _ -> true);
 		ListView<KnownWorld> list = new ListView<>(filtered);
 		list.setCellFactory(_ -> new KnownWorldCell(onSettings));
@@ -124,7 +182,7 @@ public class AllWorldsWindow extends Stage {
 		Runnable choose = () -> {
 			KnownWorld w = list.getSelectionModel().getSelectedItem();
 			if (w==null) return;
-			close();
+			closeAction.run();
 			onConnect.accept(w);
 		};
 		list.setOnMouseClicked(ev -> {
@@ -139,12 +197,7 @@ public class AllWorldsWindow extends Stage {
 
 		VBox content = new VBox(12, header, list, lbHint);
 		content.setPadding(new Insets(20));
-		content.getStyleClass().add("app-layout");
-
-		Scene scene = new Scene(content, 720, 720);
-		WorldSettingsDialog.applyTheme(scene, content, owner);
-		scene.setOnKeyPressed(ev -> { if (ev.getCode()==KeyCode.ESCAPE) close(); });
-		setScene(scene);
+		return content;
 	}
 
 	//-------------------------------------------------------------------

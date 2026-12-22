@@ -33,12 +33,25 @@ import org.prelle.realmrunner.network.PlayHistory;
 import org.prelle.realmrunner.gmcp.ServerHello;
 import org.prelle.realmrunner.mssp.MSSPInfo;
 import org.prelle.realmrunner.mssp.MSSPScanner;
+import org.prelle.mudclient.jfx.gamepad.GamepadActionBar;
+import org.prelle.mudclient.jfx.gamepad.QuickRadialMenu;
+import org.prelle.mudclient.jfx.input.InputActionDispatcher;
+import org.prelle.mudclient.jfx.shell.AppProfile;
+import org.prelle.mudclient.jfx.shell.AppShell;
+import org.prelle.mudclient.jfx.shell.DesktopShell;
+import org.prelle.mudclient.jfx.shell.GamepadShell;
+import org.prelle.mudclient.jfx.shell.OverlayHost;
 import org.prelle.mudclient.jfx.theme.AppThemes;
 import org.prelle.mudclient.jfx.theme.ThemeSwitcher;
 import org.prelle.mudclient.jfx.welcome.KnownWorld;
+import org.prelle.realmrunner.input.InputAction;
 import org.prelle.realmrunner.network.SoundManager;
 import org.prelle.realmrunner.network.WebsocketMUDConnection;
 import org.prelle.realmrunner.network.WorldAccount;
+import org.prelle.realmrunner.platform.NoOpPlatformIntegration;
+import org.prelle.realmrunner.platform.PlatformIntegration;
+import org.prelle.realmrunner.platform.RuntimeEnvironmentDetector;
+import org.prelle.realmrunner.platform.UIMode;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.introspector.Property;
@@ -54,20 +67,13 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
-import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
-import javafx.scene.control.Alert;
-import javafx.scene.control.Alert.AlertType;
-import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.HeaderBar;
 import javafx.stage.Stage;
-import javafx.stage.StageStyle;
 
 /**
  *
@@ -109,6 +115,14 @@ public class MUDClientMain extends Application {
 	private SoundManager soundManager;
 	private final AtomicBoolean rescanRunning = new AtomicBoolean(false);
 
+	private AppProfile appProfile = AppProfile.defaultRealmRunner();
+	private PlatformIntegration platformIntegration = NoOpPlatformIntegration.INSTANCE;
+	private UIMode activeUiMode = UIMode.DESKTOP;
+	private AppShell appShell;
+	private GamepadActionBar gamepadActionBar;
+	private InputActionDispatcher inputDispatcher;
+	private final Map<MUDSession, Config> sessionConfigs = new LinkedHashMap<>();
+
 	//-------------------------------------------------------------------
 	/**
 	 * @param args
@@ -126,9 +140,19 @@ public class MUDClientMain extends Application {
 	public void init() {
 		history = new ArrayList<MUDClientMain.HistoryEntry>();
 		sessionTabs = new LinkedHashMap<>();
-		symbols = new DefaultSymbolManager(
-				Paths.get("/home/prelle/git/MUD2024/Example MUD","src/main/resources/static/symbols"),
-				new com.graphicmud.symbol.jfx.JavaFXTileGraphicLoader());
+		appProfile = AppProfile.load();
+		inputDispatcher = new InputActionDispatcher();
+		String symbolOverride = System.getProperty("realmrunner.symbolsDir");
+		Path symbolsPath = (symbolOverride != null && !symbolOverride.isBlank())
+				? Paths.get(symbolOverride)
+				: Paths.get("/home/prelle/git/MUD2024/Example MUD", "src/main/resources/static/symbols");
+		if (Files.isDirectory(symbolsPath)) {
+			symbols = new DefaultSymbolManager(
+					symbolsPath,
+					new com.graphicmud.symbol.jfx.JavaFXTileGraphicLoader());
+		} else {
+			logger.log(Level.DEBUG, "Optional local symbols directory not found: {0}", symbolsPath);
+		}
 		try {
 			readConfig();
 			DataFileManager.configure(mainConfig);
@@ -139,6 +163,20 @@ public class MUDClientMain extends Application {
 		} catch (IOException e) {
 			// TODO Auto-generated catch block
 			e.printStackTrace();
+		}
+		UIMode configuredMode = (mainConfig != null) ? mainConfig.getUiMode() : UIMode.AUTO;
+		activeUiMode = RuntimeEnvironmentDetector.detect(
+				getParameters() != null ? getParameters().getRaw() : List.of(),
+				configuredMode,
+				platformIntegration);
+		logger.log(Level.INFO, "Selected UI mode: {0} (profile={1})", activeUiMode, appProfile.appTitle());
+	}
+
+	//-------------------------------------------------------------------
+	@Override
+	public void stop() {
+		if (platformIntegration != null) {
+			platformIntegration.shutdown();
 		}
 	}
 
@@ -183,7 +221,7 @@ public class MUDClientMain extends Application {
 	@Override
 	public void start(Stage stage) throws Exception {
 		tabs = new TabPane();
-		// Add welcome pane
+		// Add welcome pane unless a specialized game profile skips it
 		welcome = new WelcomePane((name, cfg, account) -> connectWith(name, cfg, account, stage));
 		welcome.setOnWorldSettingsSaved((name, cfg, accounts) -> {
 			if (mainConfig != null && name != null && !name.isBlank() && cfg != null) {
@@ -196,49 +234,208 @@ public class MUDClientMain extends Application {
 			}
 		});
 		welcome.setOnRescan(this::rescanMissingMSSP);
-		var mainTab = new Tab("Start", welcome);
-		mainTab.setClosable(false);
-		tabs.getTabs().add(mainTab);
+		if (!appProfile.skipWelcomeScreen()) {
+			var mainTab = new Tab("Start", welcome);
+			mainTab.setClosable(false);
+			tabs.getTabs().add(mainTab);
+		}
 		
 		welcome.setData(mainConfig, playHistory);
 		
 		initComponents();
 		initInteractivity();
-        var headerBar = new HeaderBar();
-        var lbAppName = new Label("RealmRunner");
-        lbAppName.getStyleClass().add("app-header-title");
-        HeaderBar.setAlignment(lbAppName, Pos.CENTER_LEFT);
-        HeaderBar.setMargin(lbAppName, new Insets(0, 0, 0, 12));
-        headerBar.setLeft(lbAppName);
-        var headerTools = new HBox(2, btnSound, btnMusic, themeSwitcher);
-        headerTools.setAlignment(Pos.CENTER_RIGHT);
-        // Safety distance: the switcher looks like window buttons on purpose,
-        // but must not be hit instead of minimize
-        HBox.setMargin(themeSwitcher, new Insets(0, 28, 0, 14));
-        headerBar.setRight(headerTools);
 
-        var root = new BorderPane();
-        root.getStyleClass().add("app-layout");
-        root.setTop(headerBar);
-        root.setCenter(tabs);
+		Node centerNode = tabs;
+		if (activeUiMode == UIMode.GAMEPAD) {
+			GamepadShell gamepadShell = new GamepadShell(btnSound, btnMusic, themeSwitcher);
+			gamepadShell.setConfiguredUiMode(mainConfig != null ? mainConfig.getUiMode() : UIMode.AUTO);
+			gamepadShell.setRichPresenceEnabled(mainConfig != null && mainConfig.isRichPresenceEnabled());
+			gamepadShell.setOnUiModeChanged(mode -> {
+				if (mainConfig != null) {
+					mainConfig.setUiMode(mode);
+					saveConfig();
+				}
+			});
+			gamepadShell.setOnRichPresenceChanged(enabled -> {
+				if (mainConfig != null) {
+					mainConfig.setRichPresenceEnabled(enabled);
+					saveConfig();
+				}
+				if (!enabled) {
+					platformIntegration.clearRichPresence();
+				}
+			});
+			gamepadShell.setOnQuickMenuRequested(this::openQuickMenu);
+			gamepadShell.setOnQuitRequested(Platform::exit);
+			appShell = gamepadShell;
 
+			BorderPane gamepadContent = new BorderPane(tabs);
+			gamepadActionBar = new GamepadActionBar();
+			gamepadContent.setBottom(gamepadActionBar);
+			centerNode = gamepadContent;
 
-		Scene scene = new Scene(root, 1000,1200);
+			tabs.getSelectionModel().selectedItemProperty().addListener((_, _, _) -> updateGamepadContext());
+		} else {
+			appShell = new DesktopShell(btnSound, btnMusic, themeSwitcher);
+		}
+
+		Scene scene = appShell.install(stage, centerNode, appProfile);
+		welcome.setOverlayHost(appShell.getOverlayHost());
+		updateGamepadContext();
 		var customCss = MUDClientMain.class.getResource("/org/prelle/mudclient/jfx/realmrunner.css");
 		if (customCss != null) {
-			scene.getStylesheets().add(customCss.toExternalForm());
+			// Ensure realmrunner.css sits before gamepad.css when both are active
+			scene.getStylesheets().add(0, customCss.toExternalForm());
 		}
 		AppThemes.apply(scene, AppThemes.savedOrDefault());
 		themeSwitcher.refresh();
-		stage.setScene(scene);
-		stage.setWidth(1500);
-       
-        stage.initStyle(StageStyle.EXTENDED);
+
+		scene.addEventFilter(KeyEvent.KEY_PRESSED, this::handleSceneKeyPressed);
 		stage.show();
+
+		if (appProfile.skipWelcomeScreen() && appProfile.hasDirectTarget()) {
+			Config directConfig = new Config();
+			directConfig.setUrl(appProfile.fixedServerUri());
+			String worldName = appProfile.fixedWorldName() != null ? appProfile.fixedWorldName() : appProfile.appTitle();
+			connectWith(worldName, directConfig, null, stage);
+		}
 		
 		Platform.accessibilityActiveProperty().addListener( (_,_,n ) -> {
 			logger.log(Level.INFO, "Accessibility is now {0}", n?"active":"inactive");
 		});
+	}
+
+	//-------------------------------------------------------------------
+	private void handleSceneKeyPressed(KeyEvent event) {
+		if (inputDispatcher == null) {
+			return;
+		}
+		inputDispatcher.mapEvent(event).ifPresent(action -> {
+			OverlayHost host = (appShell != null) ? appShell.getOverlayHost() : null;
+			if (action == InputAction.CANCEL) {
+				if (host != null && host.closeTopOverlay()) {
+					event.consume();
+				}
+				return;
+			}
+			if (action == InputAction.OPEN_SETTINGS && appShell instanceof GamepadShell gs) {
+				gs.toggleSettingsDrawer();
+				event.consume();
+				return;
+			}
+			if (action == InputAction.OPEN_QUICK_MENU && activeUiMode == UIMode.GAMEPAD && getActiveSessionUI() != null) {
+				openQuickMenu();
+				event.consume();
+				return;
+			}
+			if (action == InputAction.TAB_NEXT || action == InputAction.TAB_PREV) {
+				int count = tabs.getTabs().size();
+				if (count > 1) {
+					int cur = tabs.getSelectionModel().getSelectedIndex();
+					int next = (action == InputAction.TAB_NEXT) ? (cur + 1) % count : (cur - 1 + count) % count;
+					tabs.getSelectionModel().select(next);
+					event.consume();
+				}
+				return;
+			}
+			MUDSessionUserInterfaceJFX activeUi = getActiveSessionUI();
+			if (activeUi == null) {
+				return;
+			}
+			if (action == InputAction.TOGGLE_MAP) {
+				activeUi.toggleLeftPanel();
+				event.consume();
+			} else if (action == InputAction.FOCUS_NEXT_PANEL) {
+				activeUi.selectNextSessionTab();
+				event.consume();
+			} else if (action == InputAction.FOCUS_PREV_PANEL) {
+				activeUi.selectPreviousSessionTab();
+				event.consume();
+			} else if (action.isMovementOrCommand()) {
+				MUDSession activeSession = getActiveSession();
+				Config worldCfg = (activeSession != null) ? sessionConfigs.get(activeSession) : null;
+				if (isEffectiveCharacterMode(activeSession, worldCfg) && activeUi.sendCursorKey(action)) {
+					event.consume();
+					return;
+				}
+				String cmd = InputActionDispatcher.resolveCommand(action, worldCfg, mainConfig);
+				if (cmd != null && !cmd.isBlank()) {
+					activeUi.sendCommand(cmd);
+					event.consume();
+				}
+			}
+		});
+	}
+
+	//-------------------------------------------------------------------
+	private static boolean isEffectiveCharacterMode(MUDSession session, Config worldCfg) {
+		if (worldCfg != null && worldCfg.getInputMode() != null) {
+			return switch (worldCfg.getInputMode()) {
+				case CHARACTER -> true;
+				case LINE -> false;
+				case AUTO -> session != null && session.isCharacterMode();
+			};
+		}
+		return session != null && session.isCharacterMode();
+	}
+
+	//-------------------------------------------------------------------
+	private void updateGamepadContext() {
+		MUDSessionUserInterfaceJFX activeUi = getActiveSessionUI();
+		boolean sessionActive = activeUi != null;
+		if (appShell instanceof GamepadShell gs) {
+			gs.setSessionActive(sessionActive);
+		}
+		if (gamepadActionBar != null) {
+			gamepadActionBar.setSessionActive(sessionActive);
+			if (sessionActive) {
+				MUDSession activeSession = getActiveSession();
+				Config worldCfg = (activeSession != null) ? sessionConfigs.get(activeSession) : null;
+				gamepadActionBar.setCharacterMode(isEffectiveCharacterMode(activeSession, worldCfg));
+				gamepadActionBar.setTargetText(activeUi.formatSelectedTarget());
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private void openQuickMenu() {
+		if (appShell == null || appShell.getOverlayHost() == null || getActiveSessionUI() == null) {
+			return;
+		}
+		OverlayHost host = appShell.getOverlayHost();
+		QuickRadialMenu menu = new QuickRadialMenu(
+				QuickRadialMenu.DEFAULT_ENTRIES,
+				cmd -> {
+					MUDSessionUserInterfaceJFX activeUi = getActiveSessionUI();
+					if (activeUi != null) {
+						activeUi.sendCommand(cmd);
+					}
+				},
+				host::closeTopOverlay);
+		host.showOverlay(menu, null);
+	}
+
+	//-------------------------------------------------------------------
+	private MUDSessionUserInterfaceJFX getActiveSessionUI() {
+		if (tabs == null) return null;
+		Tab selected = tabs.getSelectionModel().getSelectedItem();
+		if (selected != null && selected.getContent() instanceof MUDSessionUserInterfaceJFX ui) {
+			return ui;
+		}
+		return null;
+	}
+
+	//-------------------------------------------------------------------
+	private MUDSession getActiveSession() {
+		if (tabs == null) return null;
+		Tab selected = tabs.getSelectionModel().getSelectedItem();
+		if (selected == null) return null;
+		for (var entry : sessionTabs.entrySet()) {
+			if (entry.getValue() == selected) {
+				return entry.getKey();
+			}
+		}
+		return null;
 	}
 
 	//-------------------------------------------------------------------
@@ -339,6 +536,11 @@ public class MUDClientMain extends Application {
 		logger.log(Level.INFO, "Connect with {0} (account={1})", connectWith, account != null ? account.login() : "<none>");
 		
 		MUDSessionUserInterfaceJFX ui = new MUDSessionUserInterfaceJFX();
+		ui.setGamepadMode(activeUiMode == UIMode.GAMEPAD);
+		ui.setInputModeListener(this::updateGamepadContext);
+		if (ui.getRoomEntitiesView() != null) {
+			ui.getRoomEntitiesView().selectedEntityProperty().addListener((_, _, _) -> updateGamepadContext());
+		}
 		ui.setMSSPListener(info -> onMSSPReceived(name, connectWith, info));
 		ui.setConfigHandlers(mainConfig, updated -> {
 			if (mainConfig != null && name != null && !name.isBlank()) {
@@ -383,10 +585,12 @@ public class MUDClientMain extends Application {
 					logger.log(Level.INFO, "User is closing tab for session {0}", session);
 					session.close();
 					sessionTabs.remove(session);
+					sessionConfigs.remove(session);
 				});
 				tabs.getTabs().add(tab);
 				tabs.getSelectionModel().select(tab);
 				sessionTabs.put(session, tab);
+				sessionConfigs.put(session, connectWith);
 				// Remember for "Continue" on the start screen
 				if (playHistory!=null) {
 					playHistory.recordPlay(name, connectWith, account != null ? account.login() : null);
@@ -409,6 +613,7 @@ public class MUDClientMain extends Application {
 								t.setClosable(true);
 								t.setDisable(true);
 								sessionTabs.remove(sess);
+								sessionConfigs.remove(sess);
 							}
 						});
 					}
@@ -416,12 +621,10 @@ public class MUDClientMain extends Application {
 				session.start();
 			}
 		} catch (UnknownHostException e) {
-			    var alert = new Alert(AlertType.ERROR);
-			    alert.setTitle("Error Dialog");
-			    alert.setHeaderText("Unknown host");
-			    alert.setContentText("The specified host could not be resolved: "+connectWith.getServer());
-			    alert.initOwner(stage.getOwner());
-			    alert.show();
+			appShell.showError(
+					"Error Dialog",
+					"Unknown host",
+					"The specified host could not be resolved: " + connectWith.getServer());
 
 		} catch (IOException e) {
 			// TODO Auto-generated catch block

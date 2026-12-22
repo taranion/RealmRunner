@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.prelle.mudclient.jfx.shell.OverlayHost;
 import org.prelle.realmrunner.network.Config;
 import org.prelle.realmrunner.network.SessionProtocol;
 import org.prelle.realmrunner.network.WorldAccount;
@@ -61,6 +62,7 @@ public class WorldSettingsDialog extends Stage {
 
 	private final KnownWorld world;
 	private final BiConsumer<Config, List<WorldAccount>> onSave;
+	private Runnable closeAction;
 
 	private ComboBox<SessionProtocol> cbProto;
 	private TextField tfHost;
@@ -78,13 +80,66 @@ public class WorldSettingsDialog extends Stage {
 	private final Label lbError = new Label();
 
 	//-------------------------------------------------------------------
+	/**
+	 * Opens the settings dialog as an in-scene overlay when {@code overlayHost}
+	 * is provided (Gamepad mode), or as a classic OS {@link Stage} on desktop.
+	 */
+	public static void showDialog(
+			Window owner,
+			OverlayHost overlayHost,
+			KnownWorld world,
+			BiConsumer<Config, List<WorldAccount>> onSave) {
+		if (overlayHost != null) {
+			WorldSettingsDialog holder = new WorldSettingsDialog(world, onSave, overlayHost::closeTopOverlay);
+			VBox root = holder.buildContent();
+			root.setPrefWidth(620);
+			root.setPrefHeight(540);
+			root.getStyleClass().add("gamepad-drawer");
+			root.setOnKeyPressed(ev -> {
+				if (ev.getCode() == KeyCode.ESCAPE) {
+					overlayHost.closeTopOverlay();
+					ev.consume();
+				}
+			});
+			overlayHost.showOverlay(root, null);
+			return;
+		}
+		new WorldSettingsDialog(owner, world, onSave).show();
+	}
+
+	//-------------------------------------------------------------------
+	private WorldSettingsDialog(KnownWorld world, BiConsumer<Config, List<WorldAccount>> onSave, Runnable closeAction) {
+		this.world = world;
+		this.onSave = onSave;
+		this.closeAction = closeAction;
+	}
+
+	//-------------------------------------------------------------------
 	public WorldSettingsDialog(Window owner, KnownWorld world, BiConsumer<Config, List<WorldAccount>> onSave) {
 		this.world = world;
 		this.onSave = onSave;
+		this.closeAction = this::close;
 		initOwner(owner);
 		initModality(Modality.WINDOW_MODAL);
 		setTitle(String.format(Localization.getString("settings.title"), world.name()));
 
+		VBox root = buildContent();
+		root.getStyleClass().add("app-layout");
+
+		Scene scene = new Scene(root, 620, 560);
+		applyTheme(scene, root, owner);
+		scene.setOnKeyPressed(ev -> {
+			if (ev.getCode() == KeyCode.ESCAPE) {
+				close();
+			}
+		});
+		setScene(scene);
+		setMinWidth(540);
+		setMinHeight(480);
+	}
+
+	//-------------------------------------------------------------------
+	private VBox buildContent() {
 		Label lbTitle = new Label(world.name());
 		lbTitle.getStyleClass().add(Styles.TITLE_3);
 		Label lbAddr = new Label(world.address());
@@ -110,7 +165,7 @@ public class WorldSettingsDialog extends Stage {
 
 		Button btnCancel = new Button(Localization.getString("settings.cancel"));
 		btnCancel.setCancelButton(true);
-		btnCancel.setOnAction(_ -> close());
+		btnCancel.setOnAction(_ -> closeAction.run());
 
 		Button btnSave = new Button(Localization.getString("settings.save"));
 		btnSave.getStyleClass().add(Styles.ACCENT);
@@ -124,18 +179,7 @@ public class WorldSettingsDialog extends Stage {
 
 		VBox root = new VBox(14, header, new Separator(), connectionSection, settingsTabs, lbError, footer);
 		root.setPadding(new Insets(20));
-		root.getStyleClass().add("app-layout");
-
-		Scene scene = new Scene(root, 620, 560);
-		applyTheme(scene, root, owner);
-		scene.setOnKeyPressed(ev -> {
-			if (ev.getCode() == KeyCode.ESCAPE) {
-				close();
-			}
-		});
-		setScene(scene);
-		setMinWidth(540);
-		setMinHeight(480);
+		return root;
 	}
 
 	//-------------------------------------------------------------------
@@ -329,7 +373,7 @@ public class WorldSettingsDialog extends Stage {
 		accounts.sort(WorldAccount.MOST_RECENT_FIRST);
 
 		onSave.accept(cfg, accounts);
-		close();
+		closeAction.run();
 	}
 
 	//-------------------------------------------------------------------

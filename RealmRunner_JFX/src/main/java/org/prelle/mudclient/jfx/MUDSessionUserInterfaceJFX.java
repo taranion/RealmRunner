@@ -198,11 +198,11 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	private void initComponents() {
 		historyPane = new VBox();
 		historyPane.setSpacing(0);
-		historyPane.setMinSize(960,400);
+		historyPane.setMinSize(0, 200);
 
 		scroll = new ScrollPane(historyPane);
 		scroll.setMaxHeight(400);
-		scroll.setMinWidth(960);
+		scroll.setMinWidth(0);
 		scroll.setFitToWidth(true);
 
 		console = new GhosttyTerminalView();
@@ -293,6 +293,137 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	}
 
 	//-------------------------------------------------------------------
+	/**
+	 * Adapts sidebar visibility for handheld / TV resolutions ({@code 1280x800}, {@code 1920x1080}).
+	 * In gamepad mode the two 352px sidebars start collapsed so the terminal fills the screen.
+	 */
+	public void setGamepadMode(boolean enabled) {
+		this.gamepadMode = enabled;
+		if (bxLeft != null) {
+			bxLeft.setVisible(!enabled);
+			bxLeft.setManaged(!enabled);
+		}
+		if (bxRight != null) {
+			bxRight.setVisible(!enabled);
+			bxRight.setManaged(!enabled);
+		}
+		if (tabDebug != null) {
+			if (enabled) {
+				sessionTabs.getTabs().remove(tabDebug);
+			} else if (!sessionTabs.getTabs().contains(tabDebug)) {
+				sessionTabs.getTabs().add(tabDebug);
+			}
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public boolean isGamepadMode() {
+		return gamepadMode;
+	}
+
+	//-------------------------------------------------------------------
+	public void toggleLeftPanel() {
+		if (bxLeft == null) return;
+		boolean next = !bxLeft.isVisible();
+		bxLeft.setVisible(next);
+		bxLeft.setManaged(next);
+	}
+
+	//-------------------------------------------------------------------
+	public void toggleRightPanel() {
+		if (bxRight == null) return;
+		boolean next = !bxRight.isVisible();
+		bxRight.setVisible(next);
+		bxRight.setManaged(next);
+	}
+
+	//-------------------------------------------------------------------
+	public void focusInput() {
+		if (tfInput != null) {
+			tfInput.requestFocus();
+		}
+	}
+
+	//-------------------------------------------------------------------
+	public void sendCommand(String command) {
+		if (command != null) {
+			sendInput(command);
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private Runnable inputModeListener;
+
+	public void setInputModeListener(Runnable listener) {
+		this.inputModeListener = listener;
+	}
+
+	//-------------------------------------------------------------------
+	/**
+	 * Forwards a raw ANSI cursor escape sequence (e.g. {@code ESC [ A}) directly
+	 * to the remote server for character-at-a-time games.
+	 *
+	 * @return {@code true} if a cursor sequence was sent
+	 */
+	//-------------------------------------------------------------------
+	/**
+	 * Formats the currently targeted room entity and its resolved actions for display
+	 * in the Gamepad action bar.
+	 */
+	public String formatSelectedTarget() {
+		if (roomEntitiesView == null) {
+			return "";
+		}
+		var target = roomEntitiesView.getSelectedEntity();
+		if (target == null || target.name() == null || target.name().isBlank()) {
+			return "";
+		}
+		List<org.prelle.mudevents.game.EntityAction> actions = roomEntitiesView.getSelectedActions();
+		if (actions.isEmpty()) {
+			return target.name();
+		}
+		String actionSummary = actions.stream()
+				.map(org.prelle.mudevents.game.EntityAction::name)
+				.filter(n -> n != null && !n.isBlank())
+				.collect(Collectors.joining(" / "));
+		return actionSummary.isEmpty() ? target.name() : target.name() + " · " + actionSummary;
+	}
+
+	//-------------------------------------------------------------------
+	public boolean sendCursorKey(org.prelle.realmrunner.input.InputAction action) {
+		if (session == null) {
+			return false;
+		}
+		byte[] seq = org.prelle.mudclient.jfx.input.InputActionDispatcher.toCursorEscapeSequence(action);
+		if (seq == null) {
+			return false;
+		}
+		session.sendRawBytes(seq);
+		return true;
+	}
+
+	//-------------------------------------------------------------------
+	public void selectNextSessionTab() {
+		int count = sessionTabs.getTabs().size();
+		if (count <= 1) return;
+		int next = (sessionTabs.getSelectionModel().getSelectedIndex() + 1) % count;
+		sessionTabs.getSelectionModel().select(next);
+	}
+
+	//-------------------------------------------------------------------
+	public void selectPreviousSessionTab() {
+		int count = sessionTabs.getTabs().size();
+		if (count <= 1) return;
+		int prev = (sessionTabs.getSelectionModel().getSelectedIndex() - 1 + count) % count;
+		sessionTabs.getSelectionModel().select(prev);
+	}
+
+	//-------------------------------------------------------------------
+	private VBox bxLeft;
+	private VBox bxRight;
+	private boolean gamepadMode;
+
+	//-------------------------------------------------------------------
 	private void initLayout() {
 		// Left column
 		// Top should be the map, below should be a list of entities in the room.
@@ -305,7 +436,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		roomEntitiesView.getStyleClass().addAll("rr-card", "panel-card");
 		activeEffectsView.getStyleClass().addAll("rr-card", "panel-card");
 		rightCard.getStyleClass().addAll("rr-card", "panel-card");
-		VBox bxLeft = new VBox(14, mapCard, roomEntitiesView);
+		bxLeft = new VBox(14, mapCard, roomEntitiesView);
 		mapCard.setMinHeight(352);
 		bxLeft.setMinWidth(352);
 		bxLeft.setPrefWidth(352);
@@ -315,7 +446,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Right column
 		// Top should be the active effects on the player
 		// Below should be another tab with inventory and quests.
-		VBox bxRight = new VBox(14, activeEffectsView, rightCard);
+		bxRight = new VBox(14, activeEffectsView, rightCard);
 		activeEffectsView.setMinHeight(352);
 		bxRight.setMinWidth(352);
 		bxRight.setPrefWidth(352);
@@ -709,8 +840,16 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 			// TODO: make the linked text clickable in the terminal
 			logger.log(Level.DEBUG, "MXP link: {0}", link);
 			return List.of();
-		} else if (event instanceof OptionStateEvent) {
-			// Telnet option states are only of interest for protocol processors
+		} else if (event instanceof OptionStateEvent state) {
+			if (session != null && state.getOption() != null) {
+				int code = state.getOption().getOptionCode();
+				if (code == 1 || code == 3 || code == 34) {
+					session.updateTelnetInputOption(code, state.isActive());
+					if (inputModeListener != null) {
+						Platform.runLater(inputModeListener);
+					}
+				}
+			}
 			return List.of();
 		} else if (event instanceof org.prelle.realmrunner.network.MUDDownMessageEvent muddown) {
 			// Structured MUDdown envelope (rendered ANSI already passed separately)
