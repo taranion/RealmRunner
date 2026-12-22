@@ -1,0 +1,75 @@
+name: Compile on macOS (Apple Silicon)
+on:
+  push:
+    branches:
+      - '**'
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  LANG: "en_US.UTF-8"
+  CENTRAL_SNAPSHOTS_TOKEN: ${{ secrets.CENTRAL_SNAPSHOTS_TOKEN }}
+  OSSRH_USER_TOKEN: ${{ secrets.OSSRH_USER_TOKEN }}
+  OSSRH_PWD_TOKEN: ${{ secrets.OSSRH_PWD_TOKEN }}
+  DEPLOYMENT_ID: 2d8d891a-2263-4ed3-8036-a511d43d6e4f
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  macos:
+    name: macOS Apple Silicon (CLI Native)
+    runs-on: macos-latest
+    steps:
+      - name: checkout sources
+        uses: actions/checkout@v7
+
+      - name: setup-graalvm-ce
+        uses: graalvm/setup-graalvm@v1
+        with:
+          version: '25.0'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          native-image-job-reports: 'true'
+
+      - name: Set Release version env variable
+        shell: bash
+        run: |
+          echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml -f RealmRunner_CLI/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> "$GITHUB_ENV"
+
+      - name: Compile dependencies
+        run: mvn -U -B -s settings.xml clean install -Dgpg.skip -Dlive.tests.excluded=live -pl '!RealmRunner_JFX'
+
+      - name: Compile CLI Native
+        continue-on-error: true
+        run: mvn -B -s settings.xml -pl RealmRunner_CLI -Pnative package -DskipTests
+
+      - name: Results
+        run: ls -l RealmRunner_CLI/target
+
+      - name: Prepare
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          if [ -f RealmRunner_CLI/target/realmrunner-cli ]; then
+            mkdir -p bundle-macos
+            cp RealmRunner_CLI/target/realmrunner-cli bundle-macos/
+            shopt -s nullglob
+            for lib in RealmRunner_CLI/target/*.dylib; do
+              cp "$lib" bundle-macos/
+            done
+            # Ad-hoc sign arm64 binary and companion dylibs so macOS executes them
+            for f in bundle-macos/*; do
+              codesign --force --sign - "$f"
+            done
+            tar -czf "artifacts/realmrunner-cli-${{ env.RELEASE_VERSION }}-macos-arm64.tar.gz" -C bundle-macos .
+          fi
+          ls -lh artifacts/
+
+      - name: Executable (macOS arm64)
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: realmrunner-cli-${{ env.RELEASE_VERSION }}-macos-arm64
+          path: artifacts/realmrunner-cli-${{ env.RELEASE_VERSION }}-macos-arm64.tar.gz
+          if-no-files-found: ignore

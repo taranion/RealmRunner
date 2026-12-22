@@ -39,11 +39,16 @@ jobs:
     uses: ./.github/workflows/windows.yml
     secrets: inherit
 
+  cli-macos:
+    name: CLI (macOS Apple Silicon)
+    uses: ./.github/workflows/macos.yml
+    secrets: inherit
+
   publish-release:
     name: Publish combined GitHub Release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [jfx-jpackage, jfx-conveyor, cli-linux, cli-windows]
+    needs: [jfx-jpackage, jfx-conveyor, cli-linux, cli-windows, cli-macos]
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7

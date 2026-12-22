@@ -1,21 +1,191 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="de">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>RealmRunner</title>
-    <link rel="stylesheet" href="style.css">
+
+    <!-- PWA / iPadOS Meta Tags -->
+    <link rel="manifest" href="./manifest.webmanifest">
+    <meta name="theme-color" content="#0d1117">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="RealmRunner">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+
+    <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-    <div id="connection-dialog">
-        <h1>Connect to MUD</h1>
-        <form id="connection-form">
-            <input type="text" id="host" placeholder="Host" required>
-            <input type="number" id="port" placeholder="Port" required>
-            <button type="submit">Connect</button>
-        </form>
+    <!-- Connection Screen -->
+    <main id="connect-view" class="connect-view">
+        <section class="connect-card">
+            <header class="connect-header">
+                <img src="./icons/icon.svg" alt="RealmRunner" class="brand-icon" width="52" height="52">
+                <div>
+                    <h1>RealmRunner</h1>
+                    <p class="subtitle">WebSocket MUD Client · iPad PWA Prototyp</p>
+                </div>
+            </header>
+
+            <div id="mixed-content-warning" class="banner warning hidden">
+                Hinweis: Diese Seite läuft über <strong>HTTPS</strong>. Safari/iPadOS blockiert unverschlüsselte <code>ws://</code>-Verbindungen — nutze <code>wss://</code> oder teste im LAN über HTTP.
+            </div>
+
+            <div id="connect-error" class="banner error hidden"></div>
+
+            <form id="connection-form" autocomplete="off" novalidate>
+                <label class="field">
+                    <span>WebSocket-URL</span>
+                    <input
+                        type="text"
+                        id="ws-url"
+                        placeholder="wss://last-outpost.com/ws/telnet/"
+                        autocapitalize="none"
+                        autocorrect="off"
+                        spellcheck="false"
+                        inputmode="url"
+                    >
+                </label>
+
+                <details id="manual-details" class="manual-details">
+                    <summary>Einzeleingabe (Host, Port, Pfad, TLS)</summary>
+                    <div class="manual-fields">
+                        <div class="field-row">
+                            <label class="field field-grow">
+                                <span>Host</span>
+                                <input type="text" id="host" placeholder="last-outpost.com" autocapitalize="none" autocorrect="off" spellcheck="false">
+                            </label>
+                            <label class="field field-port">
+                                <span>Port</span>
+                                <input type="number" id="port" placeholder="443" min="1" max="65535" inputmode="numeric">
+                            </label>
+                        </div>
+
+                        <div class="field-row">
+                            <label class="field field-grow">
+                                <span>WebSocket-Pfad</span>
+                                <input type="text" id="path" value="/" placeholder="/ws/telnet/" autocapitalize="none" autocorrect="off" spellcheck="false">
+                            </label>
+                            <label class="field-toggle">
+                                <input type="checkbox" id="use-tls" checked>
+                                <span>TLS (wss://)</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+
+                <div class="url-preview">Ziel: <code id="ws-url-preview">wss://…</code></div>
+
+                <button type="submit" class="btn-primary">Verbinden</button>
+            </form>
+
+            <div id="recent-servers-section" class="recent-section hidden">
+                <div class="section-label">Zuletzt verwendet</div>
+                <div id="recent-servers-list" class="recent-list"></div>
+            </div>
+
+            <details class="diag-details">
+                <summary>PWA- &amp; iPad-Diagnose</summary>
+                <dl id="connect-diagnostics" class="diag-grid"></dl>
+            </details>
+        </section>
+    </main>
+
+    <!-- Active Session View -->
+    <div id="session-view" class="session-view hidden">
+        <header class="session-bar">
+            <div class="session-status">
+                <span id="status-dot" class="status-dot disconnected" aria-hidden="true"></span>
+                <span id="session-title" class="session-title">Nicht verbunden</span>
+            </div>
+            <div class="session-actions">
+                <button type="button" id="btn-font-dec" class="icon-btn" title="Schrift kleiner" aria-label="Schrift kleiner">A-</button>
+                <button type="button" id="btn-font-inc" class="icon-btn" title="Schrift größer" aria-label="Schrift größer">A+</button>
+                <button type="button" id="btn-wakelock" class="icon-btn" title="Display wach halten" aria-label="Display wach halten">Wach</button>
+                <button type="button" id="btn-drawer" class="icon-btn" title="GMCP &amp; WebViews" aria-label="GMCP und WebViews öffnen">
+                    Panel <span id="panel-badge" class="badge hidden">0</span>
+                </button>
+                <button type="button" id="btn-reconnect" class="icon-btn hidden" title="Neu verbinden">Reconnect</button>
+                <button type="button" id="btn-disconnect" class="icon-btn danger" title="Verbindung trennen">Trennen</button>
+            </div>
+        </header>
+
+        <div class="session-body">
+            <div id="terminal-wrap" class="terminal-wrap">
+                <div id="terminal"></div>
+            </div>
+
+            <aside id="side-drawer" class="side-drawer hidden" aria-label="Zusatzpanel">
+                <div class="drawer-tabs">
+                    <button type="button" class="drawer-tab active" data-tab="webviews">WebViews</button>
+                    <button type="button" class="drawer-tab" data-tab="gmcp">GMCP</button>
+                    <button type="button" class="drawer-tab" data-tab="diag">Diagnose</button>
+                    <button type="button" id="btn-drawer-close" class="drawer-close" aria-label="Panel schließen">×</button>
+                </div>
+
+                <div id="tab-webviews" class="drawer-panel active">
+                    <div id="webview-list" class="webview-list">
+                        <p class="empty-hint">Noch keine WebViews vom Server geöffnet (<code>webview.open</code> / <code>mudstd.frame</code>).</p>
+                    </div>
+                </div>
+
+                <div id="tab-gmcp" class="drawer-panel">
+                    <div class="panel-toolbar">
+                        <span>Eingehende GMCP-Pakete</span>
+                        <button type="button" id="btn-gmcp-clear" class="mini-btn">Leeren</button>
+                    </div>
+                    <div id="gmcp-log" class="gmcp-log">
+                        <p class="empty-hint">Warte auf GMCP-Pakete …</p>
+                    </div>
+                </div>
+
+                <div id="tab-diag" class="drawer-panel">
+                    <dl id="session-diagnostics" class="diag-grid"></dl>
+                </div>
+            </aside>
+        </div>
+
+        <footer class="input-dock">
+            <div class="quick-bar" aria-label="Schnellbefehle">
+                <button type="button" class="quick-btn" data-cmd="north">N</button>
+                <button type="button" class="quick-btn" data-cmd="south">S</button>
+                <button type="button" class="quick-btn" data-cmd="west">W</button>
+                <button type="button" class="quick-btn" data-cmd="east">O</button>
+                <button type="button" class="quick-btn" data-cmd="up">↑</button>
+                <button type="button" class="quick-btn" data-cmd="down">↓</button>
+                <span class="quick-sep"></span>
+                <button type="button" class="quick-btn" data-cmd="look">look</button>
+                <button type="button" class="quick-btn" data-cmd="inv">inv</button>
+                <button type="button" class="quick-btn" data-cmd="who">who</button>
+                <button type="button" class="quick-btn" data-cmd="score">score</button>
+                <span class="quick-sep"></span>
+                <button type="button" class="quick-btn" id="btn-hist-prev" title="Vorheriger Befehl">Hist ↑</button>
+                <button type="button" class="quick-btn" id="btn-hist-next" title="Nächster Befehl">Hist ↓</button>
+            </div>
+            <form id="command-form" class="command-form" autocomplete="off">
+                <input
+                    type="text"
+                    id="command-input"
+                    placeholder="Befehl eingeben …"
+                    enterkeyhint="send"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                >
+                <button
+                    type="button"
+                    id="btn-echo-mask"
+                    class="mask-btn hidden"
+                    title="Eingabe verbergen/anzeigen"
+                    aria-label="Eingabe verbergen oder anzeigen"
+                >👁</button>
+                <button type="submit" class="send-btn">Senden</button>
+            </form>
+        </footer>
     </div>
-    <div id="terminal" style="display: none;"></div>
-    <script type="module" src="main.js"></script>
+
+    <script type="module" src="./main.js"></script>
 </body>
 </html>
