@@ -1,0 +1,52 @@
+/*
+ * Theme "printout-dark" - the website look at night (base: PrimerDark):
+ * the same form on dark paper, light ink, the red ribbon brightened.
+ * Only tokens here; the rules are in printout.css.
+ */
+@import "printout.css";
+
+.root {
+	/* --- AtlantaFX tokens ------------------------------------------ */
+	-color-bg-default:     #202724;
+	-color-bg-overlay:     #202724;
+	-color-bg-subtle:      #202724;
+	-color-bg-inset:       #2b3630;
+	-color-fg-default:     #e2ece4;
+	-color-fg-muted:       #a9b9ae;
+	-color-fg-subtle:      #96a79c;
+	-color-fg-emphasis:    #1a201d;
+	-color-fg-on-accent:   #1a201d;
+	-color-border-default: #4d6656;
+	-color-border-muted:   #4d6656;
+	-color-border-subtle:  #4d6656;
+	-color-neutral-emphasis-plus: #e2ece4;
+	-color-neutral-emphasis:      #a9b9ae;
+	-color-neutral-muted:         rgba(77,102,86,0.50);
+	-color-neutral-subtle:        #2b3630;
+	/* The red ribbon is the only accent */
+	-color-accent-fg:        #ff8a8a;
+	-color-accent-emphasis:  #ff8a8a;
+	-color-accent-muted:     rgba(255,138,138,0.45);
+	-color-accent-subtle:    rgba(255,138,138,0.14);
+	-color-success-fg:       #86d49b;
+	-color-success-emphasis: #86d49b;
+	-color-success-muted:    rgba(134,212,155,0.50);
+	-color-danger-fg:        #ff8a8a;
+	-color-danger-emphasis:  #ff8a8a;
+	-color-danger-muted:     rgba(255,138,138,0.50);
+	-color-warning-fg:       #e8b765;
+	-color-shadow-default:   transparent;
+	-color-highlight:        #ff8a8a;
+
+	/* --- Family "printout" (rules in printout.css) ------------------ */
+	-print-paper:  #202724;
+	-print-bar:    #2b3630;
+	-print-line:   #4d6656;
+	-print-ink:    #e2ece4;
+	-print-ribbon: #ff8a8a;
+	-print-desk:   #121715;
+}
+
+.welcome-content {
+	-fx-background-image: url("printout-holes-dark.png"), url("printout-holes-dark.png");
+}

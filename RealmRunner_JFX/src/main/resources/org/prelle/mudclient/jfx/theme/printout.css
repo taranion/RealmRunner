@@ -1,0 +1,421 @@
+/*
+ * Rules of the "printout" theme family, shared by theme-printout-light.css
+ * and theme-printout-dark.css, which import this file and only define the
+ * tokens. Counterpart of the website (website/assets/css/main.css).
+ *
+ * Everything is printed on continuous form paper:
+ *   paper   one flat ground. No shadows, no gradients, no round corners
+ *   bars    every other row of a list or table is tinted
+ *   lines   dotted like a perforation; solid ink only around controls
+ *   ink     primary buttons, selected tabs and rows are printed inverted
+ *   ribbon  red is the second color, for headings, hover and focus
+ *
+ * Font: Departure Mono is a pixel font drawn on an 11 px grid. Use only
+ * 11, 16.5, 22, 33 ... px. It has neither bold nor italic, so both are
+ * switched off here; emphasis comes from size and color.
+ *
+ * Tokens of this family (defined by the importing theme):
+ *   -print-paper, -print-bar   ground and row stripes
+ *   -print-line                dotted lines
+ *   -print-ink, -print-ribbon  the two printing colors
+ *   -print-desk                what the paper lies on (window bar)
+ */
+@font-face {
+	font-family: "Departure Mono";
+	src: url("DepartureMono-Regular.otf");
+}
+
+/* --- Print -------------------------------------------------------- */
+.root {
+	-fx-font-family: "Departure Mono";
+	-fx-font-size: 16.5px;
+}
+.label,
+.button,
+.toggle-button,
+.text,
+.table-view .column-header .label,
+.dialog-pane > .header-panel > .label {
+	-fx-font-weight: normal;
+	-fx-font-style: normal;
+}
+.trigger-mono {
+	-fx-font-family: "Departure Mono";
+}
+.title-1 { -fx-font-size: 33px; -fx-font-weight: normal; }
+.title-2,
+.title-3,
+.title-4 { -fx-font-size: 22px; -fx-font-weight: normal; }
+.hero-title { -fx-font-size: 33px; }
+.hero-title-long { -fx-font-size: 22px; }
+.hero-kicker,
+.tile-name,
+.finder-name,
+.finder-rating,
+.quick-connect-btn,
+.app-header-title,
+.entities-title,
+.room-entities-title,
+.active-effects-title,
+.gamepad-layout,
+.gamepad-topbar-title,
+.gamepad-hud-button,
+.gamepad-quick-item,
+.gamepad-action-label,
+.gamepad-layout .text-field,
+.picker-login { -fx-font-size: 16.5px; }
+.gamepad-drawer-title { -fx-font-size: 22px; }
+.text-small,
+.button.small,
+.tile-meta,
+.feature-badge,
+.mssp-badge,
+.mssp-link,
+.rescan-status,
+.resource-bar-name,
+.resource-bar-value,
+.entity-name,
+.room-entity-name,
+.entity-placeholder,
+.room-entity-placeholder,
+.entity-action-btn,
+.room-entity-action-btn,
+.active-effects-placeholder,
+.quest-name,
+.quest-group,
+.quest-badge,
+.quest-description,
+.quest-placeholder,
+.quest-objective-state,
+.quest-objective-desc,
+.quest-action-btn,
+.traits-placeholder,
+.traits-group,
+.traits-header,
+.traits-name,
+.traits-value,
+.traits-stats,
+.traits-extra,
+.settings-account-meta,
+.settings-error,
+.picker-meta,
+.trigger-muted,
+.trigger-match-status,
+.trigger-status-error,
+.gamepad-hint-label,
+.gamepad-glyph,
+.gamepad-quick-pill,
+.mud-map-view .map-hud-label,
+.mud-map-view .map-hover-label,
+.mud-map-view .map-hud-button { -fx-font-size: 11px; }
+
+.entities-title,
+.room-entities-title,
+.active-effects-title,
+.quest-group,
+.traits-group {
+	-fx-text-fill: -print-ribbon;
+}
+
+/* --- Ground ------------------------------------------------------- */
+.app-layout {
+	-fx-background-color: -print-paper;
+}
+HeaderBar {
+	-fx-background-color: -print-line, -print-bar;
+	-fx-background-insets: 0, 0 0 2 0;
+}
+.tab-pane > .tab-header-area,
+.tab-pane > .tab-header-area > .tab-header-background,
+.tab-pane > .tab-content-area,
+.welcome-pane,
+.scroll-pane,
+.scroll-pane > .viewport {
+	-fx-background-color: transparent;
+}
+/* Sprocket holes along both edges of the start screen */
+.welcome-content {
+	-fx-background-repeat: repeat-y, repeat-y;
+	-fx-background-position: left top, right top;
+	-fx-background-size: 24px 48px, 24px 48px;
+	-fx-padding: 20 48 32 48;
+}
+
+/* --- Panels: boxes of the form ------------------------------------ */
+.rr-card {
+	-fx-background-color: -print-paper;
+	-fx-background-radius: 0;
+	-fx-border-color: -print-line;
+	-fx-border-width: 2;
+	-fx-border-style: segments(2, 2) line-cap butt;
+	-fx-border-radius: 0;
+}
+/* Departure Mono runs wide: leave the names more room */
+.rr-card.rr-tile {
+	-fx-padding: 12 4 12 10;
+}
+.rr-card.rr-hero {
+	-fx-padding: 18 12 18 12;
+	-fx-background-color: -print-bar;
+}
+.rr-card.rr-tile:hover,
+.rr-card.rr-hero:hover,
+.rr-card.rr-tile:focused,
+.rr-card.rr-hero:focused {
+	-fx-border-color: -print-ribbon;
+	-fx-border-width: 2;
+	-fx-border-style: solid;
+}
+.rr-card.rr-tile:hover .tile-name,
+.rr-card.rr-hero:hover .hero-title {
+	-fx-text-fill: -print-ribbon;
+}
+.rr-hero .hero-picture {
+	-fx-background-color: -print-paper;
+	-fx-background-radius: 0;
+}
+/* The code sets these radii inline, only !important gets past that */
+.rr-monogram,
+.rr-genre-icon,
+.resource-bar-track > Region {
+	-fx-background-radius: 0 !important;
+}
+.entity-card,
+.room-entity-card,
+.quest-card,
+.settings-account-row,
+.trigger-preview-card,
+.trigger-rule-list,
+.mud-map-view {
+	-fx-background-radius: 0;
+	-fx-border-radius: 0;
+}
+.entity-card:hover,
+.room-entity-card:hover {
+	-fx-background-color: -print-bar;
+}
+.terminal-card {
+	-fx-background-color: -print-ink, #0b0e10;
+	-fx-background-insets: 0, 2;
+	-fx-background-radius: 0;
+	-fx-effect: null;
+}
+
+/* --- Bars: lists and tables --------------------------------------- */
+.list-view,
+.table-view,
+.tree-view,
+.tree-table-view {
+	-color-cell-bg: -print-paper;
+	-color-cell-bg-odd: -print-bar;
+	-color-cell-bg-selected: -print-ink;
+	-color-cell-bg-selected-focused: -print-ink;
+	-color-cell-fg-selected: -print-paper;
+	-color-cell-fg-selected-focused: -print-paper;
+	-color-cell-border: transparent;
+	-fx-background-color: -print-paper;
+	-fx-background-radius: 0;
+	-fx-border-color: -print-line;
+	-fx-border-width: 2 0 2 0;
+	-fx-border-style: segments(2, 2) line-cap butt;
+	-fx-border-radius: 0;
+}
+.list-view .list-cell:filled:odd {
+	-fx-background-color: -print-bar;
+}
+.table-view .table-row-cell:filled:odd,
+.tree-table-view .tree-table-row-cell:filled:odd {
+	-fx-background-color: -print-bar;
+}
+.table-view .table-row-cell:filled:selected,
+.tree-table-view .tree-table-row-cell:filled:selected {
+	-fx-background-color: -print-ink;
+}
+/* Labels inside a cell bring their own color */
+.list-view .list-cell:filled:selected {
+	-fx-background-color: -print-ink;
+	-color-fg-default: -print-paper;
+	-color-fg-muted: -print-paper;
+	-color-accent-fg: -print-paper;
+}
+
+/* --- Controls ----------------------------------------------------- */
+.text-input,
+.combo-box-base,
+.choice-box {
+	-fx-background-color: -print-ink, -print-paper;
+	-fx-background-insets: 0, 2;
+	-fx-background-radius: 0;
+}
+.text-input:focused,
+.combo-box-base:focused,
+.choice-box:focused {
+	-fx-background-color: -print-ribbon, -print-paper;
+	-fx-background-insets: 0, 2;
+}
+.button,
+.toggle-button,
+.menu-button,
+.split-menu-button {
+	-fx-background-radius: 0;
+	-fx-border-radius: 0;
+	-fx-effect: null;
+}
+.button {
+	-color-button-bg: -print-paper;
+	-color-button-fg: -print-ink;
+	-color-button-border: -print-ink;
+	-color-button-bg-hover: -print-ribbon;
+	-color-button-fg-hover: -print-paper;
+	-color-button-border-hover: -print-ribbon;
+	-color-button-bg-focused: -print-paper;
+	-color-button-fg-focused: -print-ink;
+	-color-button-border-focused: -print-ribbon;
+	-color-button-bg-pressed: -print-ink;
+	-color-button-fg-pressed: -print-paper;
+	-color-button-border-pressed: -print-ink;
+	-fx-background-insets: 0, 2;
+}
+.button.accent,
+.button:default {
+	-color-button-bg: -print-ink;
+	-color-button-fg: -print-paper;
+	-color-button-bg-focused: -print-ink;
+	-color-button-fg-focused: -print-paper;
+}
+.button.danger {
+	-color-button-fg: -color-danger-fg;
+	-color-button-border: -color-danger-fg;
+}
+.button.success {
+	-color-button-fg: -color-success-fg;
+	-color-button-border: -color-success-fg;
+	-color-button-bg-hover: -color-success-emphasis;
+	-color-button-border-hover: -color-success-emphasis;
+}
+.button.flat,
+.theme-switcher .theme-switcher-button {
+	-color-button-fg-hover: -print-ribbon;
+	-color-button-fg-pressed: -print-ribbon;
+	-fx-background-color: transparent;
+}
+.button.flat:hover,
+.rr-icon-button:hover,
+.theme-switcher .theme-switcher-button:hover {
+	-fx-background-color: -color-accent-subtle;
+	-fx-background-radius: 0;
+}
+.feature-badge,
+.mssp-badge,
+.quest-badge,
+.gamepad-glyph,
+.gamepad-hud-button,
+.gamepad-quick-item,
+.gamepad-quick-pill,
+.gamepad-quick-grid,
+.gamepad-drawer,
+.mud-map-view .map-hud-label,
+.mud-map-view .map-hover-label,
+.mud-map-view .map-hud-button {
+	-fx-background-radius: 0;
+	-fx-border-radius: 0;
+}
+.resource-bar-track {
+	-fx-background-color: -print-ink, -print-bar;
+	-fx-background-insets: 0, 1;
+	-fx-background-radius: 0;
+}
+
+.check-box > .box,
+.spinner,
+.spinner .increment-arrow-button,
+.spinner .decrement-arrow-button,
+.slider > .track,
+.slider > .thumb,
+.progress-bar > .track,
+.progress-bar > .bar,
+.toggle-switch .thumb,
+.toggle-switch .thumb-area {
+	-fx-background-radius: 0;
+	-fx-border-radius: 0;
+}
+.check-box > .box {
+	-fx-background-color: -print-ink, -print-paper;
+	-fx-background-insets: 0, 2;
+}
+.check-box:selected > .box {
+	-fx-background-color: -print-ink;
+}
+.toggle-button:selected {
+	-fx-background-color: -print-ink;
+	-fx-text-fill: -print-paper;
+}
+
+/* Tabs: the selected one is printed inverted */
+.tab-pane > .tab-header-area > .tab-header-background {
+	-fx-border-color: transparent transparent -print-line transparent;
+	-fx-border-width: 0 0 2 0;
+	-fx-border-style: segments(2, 2) line-cap butt;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab {
+	-fx-background-radius: 0;
+	-fx-border-color: transparent;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:hover {
+	-fx-background-color: -print-bar;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:selected {
+	-fx-background-color: -print-ink;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:top:selected > .tab-container > .tab-label,
+.tab-pane > .tab-header-area > .headers-region > .tab:bottom:selected > .tab-container > .tab-label {
+	-fx-text-fill: -print-paper;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab:selected > .tab-container > .tab-close-button {
+	-fx-background-color: -print-paper;
+}
+
+/* The terminal is black in both variants: always a light tab, dark text */
+.terminal-card .channel-tabs > .tab-header-area > .headers-region > .tab:hover {
+	-fx-background-color: #2b3430;
+}
+.terminal-card .channel-tabs > .tab-header-area > .headers-region > .tab:selected {
+	-fx-background-color: #dfede1;
+}
+.terminal-card .channel-tabs > .tab-header-area > .headers-region > .tab:selected > .tab-container > .tab-label {
+	-fx-text-fill: #1f262b;
+}
+.terminal-card .channel-tabs > .tab-header-area > .headers-region > .tab:selected > .tab-container > .tab-close-button {
+	-fx-background-color: #1f262b;
+}
+
+/* The side panels are narrow and have up to five tabs */
+.tab-pane.dense > .tab-header-area > .headers-region > .tab > .tab-container > .tab-label {
+	-fx-font-size: 11px;
+}
+
+/* --- Scroll bars, overlays --------------------------------------- */
+.scroll-bar,
+.scroll-bar > .track,
+.scroll-bar > .track-background {
+	-fx-background-color: transparent;
+}
+.scroll-bar > .thumb {
+	-fx-background-color: -print-line;
+	-fx-background-radius: 0;
+}
+.tooltip,
+.context-menu,
+.combo-box-popup > .list-view {
+	-fx-background-color: -print-paper;
+	-fx-background-radius: 0;
+	-fx-border-color: -print-ink;
+	-fx-border-width: 2;
+	-fx-border-style: solid;
+	-fx-border-radius: 0;
+	-fx-effect: null;
+}
+.tooltip {
+	-fx-font-size: 16.5px;
+	-fx-text-fill: -print-ink;
+}
