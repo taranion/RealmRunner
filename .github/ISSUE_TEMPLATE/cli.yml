@@ -1,0 +1,33 @@
+name: "RealmRunner CLI (Terminal)"
+description: "Issue für die Terminal-Version (RealmRunner_CLI, libterminal-native, GraalVM Native Image)"
+title: "[CLI] "
+labels: ["area:cli"]
+body:
+  - type: dropdown
+    id: type
+    attributes:
+      label: Art des Issues
+      options:
+        - Bug
+        - Feature / Verbesserung
+        - Terminal-Kompatibilität (ANSI / Sixel / Kitty / FFM)
+        - Native Image / Packaging
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Betriebssystem & Terminal-Emulator
+      placeholder: "z. B. Linux / Ghostty, Windows Terminal, macOS / iTerm2 – JAR oder Native"
+  - type: textarea
+    id: description
+    attributes:
+      label: Beschreibung
+      description: Was funktioniert nicht oder was wünschst Du Dir in der CLI-Version?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Schritte zum Nachstellen / Logs
+      description: Optional – z. B. relevante Zeilen aus ~/.realmrunner/cli.log.

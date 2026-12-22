@@ -1,0 +1,23 @@
+# Categorized release notes configuration for GitHub's "generate_release_notes: true"
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: "Gemeinsame Basis & Infrastruktur"
+      labels:
+        - area:core
+    - title: "RealmRunner JFX (Desktop GUI)"
+      labels:
+        - area:jfx
+    - title: "RealmRunner CLI (Terminal)"
+      labels:
+        - area:cli
+    - title: "Packaging & CI"
+      labels:
+        - area:packaging
+    - title: "Weitere Änderungen"
+      labels:
+        - "*"

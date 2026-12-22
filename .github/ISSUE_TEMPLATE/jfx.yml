@@ -1,0 +1,33 @@
+name: "RealmRunner JFX (Desktop GUI)"
+description: "Issue für die grafische JavaFX-Version (RealmRunner_JFX, jpackage, Conveyor)"
+title: "[JFX] "
+labels: ["area:jfx"]
+body:
+  - type: dropdown
+    id: type
+    attributes:
+      label: Art des Issues
+      options:
+        - Bug
+        - Feature / Verbesserung
+        - UI / Theme
+        - Packaging (jpackage / Conveyor)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Betriebssystem & Version
+      placeholder: "z. B. Fedora 43, Windows 11, macOS 15 (arm64) – RealmRunner 0.0.3"
+  - type: textarea
+    id: description
+    attributes:
+      label: Beschreibung
+      description: Was funktioniert nicht oder was wünschst Du Dir in der Desktop-GUI?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Schritte zum Nachstellen / Screenshots / Logs
+      description: Optional – hilfreich bei UI- oder Verbindungsproblemen.

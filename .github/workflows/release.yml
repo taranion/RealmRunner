@@ -1,0 +1,87 @@
+name: Release RealmRunner (JFX & CLI)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Als Pre-release veröffentlichen (nur bei Tag-Refs relevant)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  jfx-jpackage:
+    name: JFX (jpackage)
+    uses: ./.github/workflows/jpackage.yml
+    secrets: inherit
+
+  jfx-conveyor:
+    name: JFX (Conveyor)
+    uses: ./.github/workflows/conveyor.yml
+    secrets: inherit
+
+  cli-linux:
+    name: CLI (Linux)
+    uses: ./.github/workflows/linux.yml
+    secrets: inherit
+
+  cli-windows:
+    name: CLI (Windows)
+    uses: ./.github/workflows/windows.yml
+    secrets: inherit
+
+  publish-release:
+    name: Publish combined GitHub Release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [jfx-jpackage, jfx-conveyor, cli-linux, cli-windows]
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine release flags
+        id: flags
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            PRERELEASE="${{ inputs.prerelease }}"
+          elif [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          if [[ "$PRERELEASE" == "true" ]]; then
+            MAKE_LATEST="false"
+          else
+            MAKE_LATEST="true"
+          fi
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "make_latest=$MAKE_LATEST" >> "$GITHUB_OUTPUT"
+          echo "Release assets:"
+          ls -lh release-assets/
+
+      - name: Publish combined GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: CHANGELOG.txt
+          generate_release_notes: true
+          prerelease: ${{ steps.flags.outputs.prerelease }}
+          make_latest: ${{ steps.flags.outputs.make_latest }}
+          files: release-assets/*
+          fail_on_unmatched_files: false

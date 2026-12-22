@@ -1,10 +1,13 @@
 name: Compile on Windows
-on: [push]
-#on:
-#  push:
-#    # Sequence of patterns matched against refs/tags
-#    tags:
-#    - 'v*' # Push events to matching v*, i.e. v1.0, v20.15.10
+on:
+  push:
+    branches:
+      - '**'
+  workflow_call:
+
+permissions:
+  contents: read
+
 env:
   LANG: "en_EN.UTF-8"
   CENTRAL_SNAPSHOTS_TOKEN: ${{ secrets.CENTRAL_SNAPSHOTS_TOKEN }}
@@ -39,10 +42,10 @@ jobs:
     - name: Get version (bash)
       continue-on-error: true
       shell: bash -l {0}
-      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
+      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml -f RealmRunner_CLI/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" -pl '!RealmRunner_JFX' ; mkdir artifacts
+      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" -pl '!RealmRunner_JFX' ; New-Item -ItemType Directory -Force artifacts | Out-Null
 
 #    - name: Compile GraphicMUD
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
@@ -61,7 +64,10 @@ jobs:
       run: |
         cp RealmRunner_CLI\target\dist\* artifacts\ 2>$null
         if (Test-Path RealmRunner_CLI\target\realmrunner-cli.exe) {
-          cp RealmRunner_CLI\target\realmrunner-cli.exe artifacts\realmrunner-cli.exe
+          New-Item -ItemType Directory -Force bundle-win | Out-Null
+          cp RealmRunner_CLI\target\realmrunner-cli.exe bundle-win\
+          cp RealmRunner_CLI\target\*.dll bundle-win\ 2>$null
+          Compress-Archive -Path bundle-win\* -DestinationPath "artifacts\realmrunner-cli-${{ env.RELEASE_VERSION }}-windows-x64.zip" -Force
         }
         ls -l artifacts/
 
@@ -69,15 +75,9 @@ jobs:
       uses: actions/upload-artifact@v7
       continue-on-error: true
       with:
-        name: realmrunner-cli-${{ env.RELEASE_VERSION }}-WINDOWS-EXECUTABLE
-        path: artifacts/realmrunner-cli.exe
+        name: realmrunner-cli-${{ env.RELEASE_VERSION }}-windows-x64
+        path: artifacts/realmrunner-cli-${{ env.RELEASE_VERSION }}-windows-x64.zip
         if-no-files-found: ignore
-    
-    - name: Release
-      uses: softprops/action-gh-release@v3
-      if: startsWith(github.ref, 'refs/tags/')
-      with:
-        files: artifacts/*
          
   compileWithoutGraal:
     runs-on: windows-latest
@@ -96,10 +96,10 @@ jobs:
     - name: Get version (bash)
       continue-on-error: true
       shell: bash -l {0}
-      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
+      run: echo "RELEASE_VERSION=$(mvn -B -N -s settings.xml -f RealmRunner_CLI/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)" >> $GITHUB_ENV
 
     - name: Compile dependencies
-      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" ; mkdir artifacts
+      run: mvn -U -B -s settings.xml clean install "-Dgpg.skip" "-Dlive.tests.excluded=live" ; New-Item -ItemType Directory -Force artifacts | Out-Null
 
 #    - name: Compile GraphicMUD
 #      run: git submodule init ; git submodule update ; cd graphicmud ; mvn -B -s ..\settings.xml clean install -D"gpg.skip" -DskipTests
@@ -109,7 +109,7 @@ jobs:
       run: cd RealmRunner_CLI ; mvn -B -s ../settings.xml jpackage:jpackage@win
     - name: Results
       continue-on-error: true
-      run: cd RealmRunner_CLI\target ; dir ; dir gluonfx
+      run: dir RealmRunner_CLI\target
 
     - name: Prepare
       continue-on-error: true
@@ -118,16 +118,10 @@ jobs:
         ls -l artifacts/
     - name: Interpreted MSI
       uses: actions/upload-artifact@v7
+      continue-on-error: true
       with:
-        name: realmrunner-cli-b-${{ env.RELEASE_VERSION }}.msi
+        name: realmrunner-cli-${{ env.RELEASE_VERSION }}-msi
         path: artifacts/RealmRunnerCLI-${{ env.RELEASE_VERSION }}*msi
-
-    - name: Release
-      uses: softprops/action-gh-release@v3
-      if: startsWith(github.ref, 'refs/tags/')
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # This token is provided by Actions, you do not need to create your own token
-      with:
-        files: artifacts/RealmRunnerCLI-${{ env.RELEASE_VERSION }}*msi
+        if-no-files-found: ignore
       
           

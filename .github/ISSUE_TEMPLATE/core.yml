@@ -1,0 +1,36 @@
+name: "Core / Gemeinsame Infrastruktur"
+description: "Issue für MUDClient-Base, libterminal-core, Protokolle (Telnet/GMCP/MXP/MSP/MUDDown), Mapper oder Audio"
+title: "[Core] "
+labels: ["area:core"]
+body:
+  - type: dropdown
+    id: type
+    attributes:
+      label: Art des Issues
+      options:
+        - Bug
+        - Feature / Verbesserung
+        - Refactoring / Technik
+        - Dokumentation
+    validations:
+      required: true
+  - type: checkboxes
+    id: affected
+    attributes:
+      label: Betroffene Frontends
+      options:
+        - label: RealmRunner JFX (Desktop GUI)
+        - label: RealmRunner CLI (Terminal)
+        - label: RealmRunner Web / WASM
+  - type: textarea
+    id: description
+    attributes:
+      label: Beschreibung
+      description: Was soll geändert werden bzw. was tritt als Fehler auf?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Reproduktion / Logs / Protokolldetails
+      description: Optional – z. B. Servername, GMCP-/Telnet-Trace oder relevante Logzeilen.

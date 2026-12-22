@@ -11,7 +11,7 @@ module org.prelle.realmrunner_cli {
 	requires org.yaml.snakeyaml;
 	requires org.prelle.mud.client.base;
 	requires graphicmud.core;
-	requires graphicmud.tiles.jfx;
+	requires graphicmud.tiles.swing;
 	requires org.graalvm.nativeimage;
 	requires org.prelle.libmxp;
 	
