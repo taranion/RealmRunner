@@ -1,0 +1,11 @@
+<div class="scroll" tabindex="0" role="region" aria-label="{{ .label }}">
+<table>
+  <thead><tr><th scope="col" style="width: 25%">{{ i18n "system" }}</th><th scope="col" style="width: 13%">{{ i18n "package" }}</th><th scope="col" style="width: 48%">{{ i18n "file" }}</th><th scope="col">{{ i18n "size" }}</th></tr></thead>
+  <tbody>
+  {{- range .rows }}
+  {{- $system := .system }}{{ with .systemText }}{{ $system = i18n . }}{{ end }}
+    <tr><th scope="row">{{ $system }}</th><td><a href="{{ .url }}" aria-label="{{ i18n "download_type_for" (dict "type" .type "system" $system) }}">{{ .type }}</a></td><td class="file">{{ .file }}</td><td>{{ .size }}</td></tr>
+  {{- end }}
+  </tbody>
+</table>
+</div>

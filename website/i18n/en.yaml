@@ -1,0 +1,42 @@
+# Texts of the templates. The articles are in content/.
+summary_text: "A client for MUDs: online role-playing games made entirely of text."
+home_title: "Realm Runner: a client for MUDs"
+
+menu_download: Download
+menu_players: Players
+menu_admins: MUD admins
+menu_github: GitHub
+main_menu: Main
+skip: Skip to content
+
+license: Realm Runner is free software under the LGPL 2.1.
+source: Source code
+bug: Report a bug
+discussions: Discussions
+
+back: Back
+next: Next
+more: More in this section
+table: Table
+
+# Download. "%s" becomes the name of the system.
+download: Download
+download_for: Download for %s
+download_type: "Download {{ . }}"
+download_type_for: "Download {{ .type }} for {{ .system }}"
+preview: a preview
+released: released
+os: Operating system
+system: System
+package: Package
+file: File
+size: Size
+any_java: Any, with Java 23+
+hint_linux: DEB fits Debian, Ubuntu and Mint. RPM fits Fedora and openSUSE. You can also install the package in a terminal.
+hint_windows: Open the file to start the installer. It installs for your user account only, so you need no administrator rights.
+hint_macos: For Macs with Apple Silicon. Open the DMG and drag Realm Runner into Applications.
+none_title: No release yet
+none_text: The first packages for Windows, Linux and macOS will appear here. To hear about it, choose “Watch” and then “Releases” on GitHub.
+unknown_title: See GitHub for the packages
+unknown_text: The list of packages could not be loaded when this page was built.
+open_github: Open GitHub

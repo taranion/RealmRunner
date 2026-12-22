@@ -1,0 +1,42 @@
+# Texte der Vorlagen. Die Artikel stehen in content/.
+summary_text: "Ein Client für MUDs: Online-Rollenspiele, die ganz aus Text bestehen."
+home_title: "Realm Runner: ein Client für MUDs"
+
+menu_download: Download
+menu_players: Für Spieler
+menu_admins: Für MUD-Admins
+menu_github: GitHub
+main_menu: Hauptmenü
+skip: Zum Inhalt springen
+
+license: Realm Runner ist freie Software unter der LGPL 2.1.
+source: Quelltext
+bug: Fehler melden
+discussions: Diskussionen
+
+back: Zurück
+next: Weiter
+more: Mehr in diesem Bereich
+table: Tabelle
+
+# Download. "%s" wird zum Namen des Systems.
+download: Herunterladen
+download_for: Für %s laden
+download_type: "{{ . }} laden"
+download_type_for: "{{ .type }} für {{ .system }} laden"
+preview: eine Vorschau
+released: erschienen am
+os: Betriebssystem
+system: System
+package: Paket
+file: Datei
+size: Größe
+any_java: Alle, mit Java 23+
+hint_linux: DEB passt für Debian, Ubuntu und Mint, RPM für Fedora und openSUSE. Du kannst das Paket auch im Terminal installieren.
+hint_windows: Öffne die Datei, um die Installation zu starten. Installiert wird nur für dein Benutzerkonto, du brauchst also keine Administratorrechte.
+hint_macos: Für Macs mit Apple Silicon. Öffne das DMG und ziehe Realm Runner in den Ordner „Programme“.
+none_title: Noch keine Version erschienen
+none_text: Hier erscheinen die ersten Pakete für Windows, Linux und macOS. Damit du davon erfährst, wähle auf GitHub „Watch“ und dann „Releases“.
+unknown_title: Die Pakete findest du auf GitHub
+unknown_text: Beim Bauen dieser Seite ließ sich die Liste der Pakete nicht laden.
+open_github: GitHub öffnen

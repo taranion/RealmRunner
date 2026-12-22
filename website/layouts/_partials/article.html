@@ -1,0 +1,41 @@
+{{- /* One article or one section page, with the section's contents beside it. */ -}}
+<div class="sheet">
+  <div class="split">
+    {{- with .FirstSection }}{{ if and .IsSection (not .IsHome) }}
+    <nav class="contents" aria-label="{{ .Title }}">
+      <ul>
+        <li><a href="{{ .RelPermalink }}"{{ if eq . $ }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a></li>
+      </ul>
+      {{ partial "contents.html" (dict "section" . "current" $) }}
+    </nav>
+    {{- end }}{{ end }}
+    <article class="article">
+      <h1>{{ .Title }}</h1>
+      {{- with .Description }}
+      <p class="lead">{{ . }}</p>
+      {{- end }}
+      {{ .Content }}
+      {{- if .IsSection }}
+      {{- with .Pages }}
+      <ul class="index">
+        {{- range . }}
+        <li><a href="{{ .RelPermalink }}">{{ .LinkTitle }}{{ with .Description }}<small>{{ . }}</small>{{ end }}</a></li>
+        {{- end }}
+      </ul>
+      {{- end }}
+      {{- end }}
+      {{- /* Previous and next follow the order of the contents list. */ -}}
+      {{- $order := partial "order.html" .FirstSection }}
+      {{- $at := -1 }}
+      {{- range $i, $p := $order }}{{ if eq $p $ }}{{ $at = $i }}{{ end }}{{ end }}
+      {{- $prev := cond (gt $at 0) (index $order (sub $at 1)) nil }}
+      {{- $next := cond (and (ge $at 0) (lt $at (sub (len $order) 1))) (index $order (add $at 1)) nil }}
+      {{- if and (not .IsSection) (or $prev $next) }}
+      <nav class="next" aria-label="{{ i18n "more" }}">
+        {{ with $prev }}<span>{{ i18n "back" }}: <a rel="prev" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></span>{{ end }}
+        {{ with $next }}<span>{{ i18n "next" }}: <a rel="next" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></span>{{ end }}
+      </nav>
+      {{- end }}
+    </article>
+  </div>
+</div>

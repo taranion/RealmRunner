@@ -1,0 +1,63 @@
+{{- /*
+  Reads the GitHub releases and matches their files against data/packages.yaml.
+  Returns: state (ok|none|unknown), tag, date, url, prerelease,
+           desktop, terminal (rows), desktopSystems (ids).
+  Takes the newest full release, else the newest pre-release.
+*/ -}}
+{{- $out := dict "state" "none" "desktop" slice "terminal" slice "desktopSystems" slice -}}
+{{- $headers := dict "Accept" "application/vnd.github+json" -}}
+{{- with os.Getenv "HUGO_GITHUB_TOKEN" -}}
+  {{- $headers = merge $headers (dict "Authorization" (printf "Bearer %s" .)) -}}
+{{- end -}}
+{{- $release := false -}}
+{{- $problem := "" -}}
+{{- with try (resources.GetRemote site.Params.releaseAPI (dict "headers" $headers)) -}}
+  {{- with .Err -}}
+    {{- $problem = printf "%s" . -}}
+  {{- else with .Value -}}
+    {{- $all := where (. | transform.Unmarshal) "draft" false -}}
+    {{- with where $all "prerelease" false -}}
+      {{- $release = index . 0 -}}
+    {{- else with $all -}}
+      {{- $release = index . 0 -}}
+    {{- end -}}
+  {{- else -}}
+    {{- $problem = "not found" -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if $problem -}}
+  {{- $message := printf "Cannot read the GitHub releases from %s: %s" site.Params.releaseAPI $problem -}}
+  {{- /* A failed deployment keeps the old page online. That beats a page without downloads. */ -}}
+  {{- if hugo.IsProduction -}}{{- errorf "%s" $message -}}{{- else -}}{{- warnf "%s" $message -}}{{- end -}}
+  {{- $out = merge $out (dict "state" "unknown") -}}
+{{- end -}}
+
+{{- with $release -}}
+  {{- $assets := .assets -}}
+  {{- $lists := dict -}}
+  {{- $systems := slice -}}
+  {{- range $kind := slice "desktop" "terminal" -}}
+    {{- $rows := slice -}}
+    {{- range $row := index hugo.Data.packages $kind -}}
+      {{- $hit := false -}}
+      {{- range $assets -}}
+        {{- if and (not $hit) (findRE $row.match .name 1) -}}{{- $hit = . -}}{{- end -}}
+      {{- end -}}
+      {{- with $hit -}}
+        {{- $rows = $rows | append (dict "os" $row.os "system" $row.system "systemText" $row.systemText "type" $row.type "install" $row.install "file" .name "url" .browser_download_url "size" (printf "%.0f MB" (div (float .size) 1048576.0))) -}}
+        {{- if eq $kind "desktop" -}}{{- $systems = $systems | append $row.os -}}{{- end -}}
+      {{- else -}}
+        {{- warnf "Release %s has no file for %s %s %s" $release.tag_name $kind $row.system $row.type -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $lists = merge $lists (dict $kind $rows) -}}
+  {{- end -}}
+  {{- if or $lists.desktop $lists.terminal -}}
+    {{- $out = dict "state" "ok" "tag" .tag_name "date" (time.AsTime .published_at) "url" .html_url "prerelease" .prerelease
+          "desktop" $lists.desktop "terminal" $lists.terminal "desktopSystems" (uniq $systems) -}}
+  {{- else -}}
+    {{- warnf "Release %s has no file that matches data/packages.yaml" .tag_name -}}
+  {{- end -}}
+{{- end -}}
+{{- return $out -}}

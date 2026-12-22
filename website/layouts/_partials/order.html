@@ -1,0 +1,7 @@
+{{- /* All pages below a section as one flat list, in reading order. */ -}}
+{{- $order := slice -}}
+{{- range .Pages -}}
+  {{- $order = $order | append . -}}
+  {{- if .IsSection -}}{{- range partial "order.html" . -}}{{- $order = $order | append . -}}{{- end -}}{{- end -}}
+{{- end -}}
+{{- return $order -}}

@@ -1,0 +1,57 @@
+baseURL = "https://taranion.github.io/RealmRunner/"
+title = "Realm Runner"
+disableKinds = ["taxonomy", "term", "rss"]
+enableGitInfo = false
+
+# English is the main language and lies at the root, German lies under /de/.
+# Texts of the pages: content/<name>.md and content/<name>.de.md
+# Texts of the templates: i18n/en.yaml and i18n/de.yaml
+defaultContentLanguage = "en"
+
+[languages.en]
+  locale = "en"
+  label = "English"
+  weight = 1
+
+[languages.de]
+  locale = "de"
+  label = "Deutsch"
+  weight = 2
+  [languages.de.markup.goldmark.extensions.typographer]
+    leftDoubleQuote = "&bdquo;"
+    rightDoubleQuote = "&ldquo;"
+    leftSingleQuote = "&sbquo;"
+    rightSingleQuote = "&lsquo;"
+
+[params]
+  repo = "https://github.com/taranion/RealmRunner"
+  # The download page is filled from this list while the site is built.
+  releaseAPI = "https://api.github.com/repos/taranion/RealmRunner/releases?per_page=20"
+
+[markup.highlight]
+  codeFences = false
+
+[markup.goldmark.renderer]
+  unsafe = true
+
+# Without this, a local build would keep the first answer from GitHub forever.
+[caches.getresource]
+  maxAge = "10m"
+
+# The names are in i18n/, as menu_<identifier>.
+[[menus.main]]
+  identifier = "download"
+  pageRef = "/download"
+  weight = 10
+[[menus.main]]
+  identifier = "players"
+  pageRef = "/players"
+  weight = 20
+[[menus.main]]
+  identifier = "admins"
+  pageRef = "/admins"
+  weight = 30
+[[menus.main]]
+  identifier = "github"
+  url = "https://github.com/taranion/RealmRunner"
+  weight = 40

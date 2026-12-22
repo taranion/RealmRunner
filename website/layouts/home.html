@@ -1,0 +1,57 @@
+{{ define "main" }}
+<div class="sheet">
+  <div class="hero">
+    <div>
+      <h1>{{ range split .Title " " }}<span>{{ . }}</span> {{ end }}</h1>
+      <p>{{ .Params.lead }}</p>
+      <div class="actions">
+        {{- $release := partialCached "release.html" . }}
+        {{- with site.GetPage "/download" }}
+        <a class="button" href="{{ .RelPermalink }}" data-os-button="{{ delimit $release.desktopSystems " " }}" data-os-label="{{ i18n "download_for" }}">{{ i18n "download" }}</a>
+        {{- end }}
+        {{- with site.GetPage "/players/what-is-a-mud" }}
+        <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+        {{- end }}
+      </div>
+    </div>
+    {{ (resources.Get "img/sigil-dots.svg").Content | safeHTML }}
+  </div>
+</div>
+<div class="sheet torn">
+  <section class="listing">
+    <header>
+      <h2>{{ .Params.features.title }}</h2>
+      <p>{{ .Params.features.text }}</p>
+    </header>
+    {{- range .Params.features.items }}
+    <div class="band">
+      <div class="output">{{ .output | strings.TrimSpace | safeHTML }}</div>
+      <div class="note">
+        <h3>{{ .title }}</h3>
+        <p>{{ .text }}</p>
+        {{- with .map }}
+        <pre role="img" aria-label="{{ .label }}">{{ .drawing }}</pre>
+        {{- end }}
+      </div>
+    </div>
+    {{- end }}
+  </section>
+</div>
+<div class="sheet torn">
+  <div class="inner doors">
+    {{- range slice "/players" "/admins" }}
+    {{- with site.GetPage . }}
+    <section>
+      <h2><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+      <p>{{ .Description }}</p>
+      <ul class="index">
+        {{- range .Pages }}
+        <li><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></li>
+        {{- end }}
+      </ul>
+    </section>
+    {{- end }}
+    {{- end }}
+  </div>
+</div>
+{{ end }}

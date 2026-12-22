@@ -1,0 +1,13 @@
+{{- /* GitHub Pages shows one and the same 404 page everywhere, so it speaks both languages. */ -}}
+{{ define "main" }}
+<div class="sheet">
+  <div class="inner download">
+    <h1 class="title">There is no exit in that direction</h1>
+    <p class="release">This page does not exist.<br><span lang="de">Diese Seite gibt es nicht.</span></p>
+    <div class="files">
+      <a class="button" href="{{ "/" | relURL }}">Back to the start</a>
+      <a class="button" lang="de" hreflang="de" href="{{ "/de/" | relURL }}">Zur Startseite</a>
+    </div>
+  </div>
+</div>
+{{ end }}

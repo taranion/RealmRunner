@@ -1,0 +1,65 @@
+{{ define "main" }}
+{{- $release := partialCached "release.html" . }}
+<div class="sheet">
+  <section class="inner download">
+    <h1 class="title">{{ .Title }}</h1>
+    {{- if eq $release.state "ok" }}
+    <p class="release">{{ $release.tag }}{{ if $release.prerelease }}, {{ i18n "preview" }}{{ end }}, {{ i18n "released" }} <time datetime="{{ $release.date.Format "2006-01-02" }}">{{ $release.date | time.Format ":date_long" }}</time></p>
+    {{- with $release.desktopSystems }}
+    {{- $ids := . }}
+    <div class="tabs" role="group" aria-label="{{ i18n "os" }}">
+      {{- range where hugo.Data.packages.systems "id" "in" $ids }}
+      <button type="button" data-os-tab="{{ .id }}" aria-pressed="false">{{ .name }}</button>
+      {{- end }}
+    </div>
+    {{- range where hugo.Data.packages.systems "id" "in" $ids }}
+    {{- $rows := where $release.desktop "os" .id }}
+    <section class="system" data-os-panel="{{ .id }}">
+      <h2>{{ .name }}</h2>
+      <div class="files">
+        {{- range $rows }}
+        <a class="button" href="{{ .url }}">{{ i18n "download_type" .type }}</a>
+        {{- end }}
+      </div>
+      <p>{{ i18n (printf "hint_%s" .id) }}</p>
+      {{- $commands := slice }}
+      {{- range $rows }}{{ $file := .file }}{{ with .install }}{{ $commands = $commands | append (printf . $file) }}{{ end }}{{ end }}
+      {{- with $commands }}
+      <pre>{{ delimit . "\n" }}</pre>
+      {{- end }}
+    </section>
+    {{- end }}
+    {{- end }}
+    {{- else }}
+    <div class="none">
+      {{- if eq $release.state "none" }}
+      <h2>{{ i18n "none_title" }}</h2>
+      <p>{{ i18n "none_text" }}</p>
+      {{- else }}
+      <h2>{{ i18n "unknown_title" }}</h2>
+      <p>{{ i18n "unknown_text" }}</p>
+      {{- end }}
+      <a class="button" href="{{ site.Params.repo }}{{ if eq $release.state "unknown" }}/releases{{ end }}">{{ i18n "open_github" }}</a>
+    </div>
+    {{- end }}
+  </section>
+</div>
+{{- if eq $release.state "ok" }}
+{{- range slice (dict "rows" $release.desktop "text" $.Params.desktop) (dict "rows" $release.terminal "text" $.Params.terminal) }}
+{{- if .rows }}
+<div class="sheet torn">
+  <section class="inner packages">
+    <h2>{{ .text.title }}</h2>
+    <p>{{ .text.text }}</p>
+    {{ partial "packages.html" (dict "rows" .rows "label" .text.title) }}
+  </section>
+</div>
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .Content }}
+<div class="sheet torn">
+  <div class="inner"><div class="article">{{ . }}</div></div>
+</div>
+{{- end }}
+{{ end }}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="{{ site.Language.Locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if .IsHome }}{{ i18n "home_title" }}{{ else }}{{ .Title }} · {{ site.Title }}{{ end }}</title>
+  {{- $description := .Description | default (i18n "summary_text") }}
+  <meta name="description" content="{{ $description }}">
+  <meta property="og:title" content="{{ .Title }}">
+  <meta property="og:description" content="{{ $description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ .Permalink }}">
+  <link rel="canonical" href="{{ .Permalink }}">
+  {{- if .IsTranslated }}
+  {{- range .AllTranslations }}
+  <link rel="alternate" hreflang="{{ .Language.Locale }}" href="{{ .Permalink }}">
+  {{- end }}
+  {{- end }}
+  <link rel="icon" type="image/svg+xml" href="{{ "favicon.svg" | relURL }}">
+  <link rel="apple-touch-icon" href="{{ "apple-touch-icon.png" | relURL }}">
+  <link rel="preload" as="font" type="font/otf" href="{{ "fonts/DepartureMono-Regular.otf" | relURL }}" crossorigin>
+  {{- with resources.Get "css/main.css" | minify | fingerprint }}
+  <link rel="stylesheet" href="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}">
+  {{- end }}
+  {{- with resources.Get "js/os.js" | minify | fingerprint }}
+  <script defer src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}"></script>
+  {{- end }}
+</head>
+<body>
+<a class="skip" href="#main">{{ i18n "skip" }}</a>
+<div class="form">
+  <div class="sheet">
+    <header class="head">
+      <a class="brand" href="{{ site.Home.RelPermalink }}">{{ (resources.Get "img/sigil.svg").Content | safeHTML }}<span>{{ site.Title }}</span></a>
+      <nav aria-label="{{ i18n "main_menu" }}">
+        <ul class="menu">
+        {{- $page := . }}
+        {{- range site.Menus.main }}
+          <li><a href="{{ .URL }}"{{ if or ($page.IsMenuCurrent "main" .) ($page.HasMenuCurrent "main" .) }} aria-current="{{ if $page.IsMenuCurrent "main" . }}page{{ else }}true{{ end }}"{{ end }}>{{ i18n (printf "menu_%s" .Identifier) }}</a></li>
+        {{- end }}
+        {{- partial "languages.html" . }}
+        </ul>
+      </nav>
+    </header>
+  </div>
+  <main id="main">
+{{ block "main" . }}{{ end }}
+  </main>
+  <div class="sheet torn">
+    <footer class="foot">
+      <p>{{ i18n "license" }}</p>
+      <ul>
+        <li><a href="{{ site.Params.repo }}">{{ i18n "source" }}</a></li>
+        <li><a href="{{ site.Params.repo }}/issues">{{ i18n "bug" }}</a></li>
+        <li><a href="{{ site.Params.repo }}/discussions">{{ i18n "discussions" }}</a></li>
+      </ul>
+    </footer>
+  </div>
+</div>
+</body>
+</html>

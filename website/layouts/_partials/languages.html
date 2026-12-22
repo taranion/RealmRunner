@@ -1,0 +1,17 @@
+{{- /*
+  Links to the same page in the other languages. If a page is not translated,
+  the link leads to the nearest page above it that is.
+*/ -}}
+{{- $trail := slice . -}}
+{{- range .Ancestors }}{{ $trail = $trail | append . }}{{ end -}}
+{{- range site.Home.Translations }}
+{{- $language := .Language }}
+{{- $target := . }}
+{{- $found := false }}
+{{- range $trail }}
+{{- if not $found }}
+{{- range .Translations }}{{ if eq .Language.Locale $language.Locale }}{{ $target = . }}{{ $found = true }}{{ end }}{{ end }}
+{{- end }}
+{{- end }}
+          <li><a href="{{ $target.RelPermalink }}" lang="{{ $language.Locale }}" hreflang="{{ $language.Locale }}">{{ $language.Label }}</a></li>
+{{- end }}

@@ -1,0 +1,14 @@
+<div class="scroll" tabindex="0" role="region" aria-label="{{ i18n "table" }}">
+<table>
+  <thead>
+  {{- range .THead }}
+    <tr>{{ range . }}<th scope="col"{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</th>{{ end }}</tr>
+  {{- end }}
+  </thead>
+  <tbody>
+  {{- range .TBody }}
+    <tr>{{ range $i, $c := . }}{{ if $i }}<td{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</td>{{ else }}<th scope="row">{{ .Text }}</th>{{ end }}{{ end }}</tr>
+  {{- end }}
+  </tbody>
+</table>
+</div>

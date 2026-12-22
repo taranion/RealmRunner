@@ -1,0 +1,8 @@
+<ul>
+  {{- $current := .current }}
+  {{- range .section.Pages }}
+  <li><a href="{{ .RelPermalink }}"{{ if eq . $current }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a>
+    {{- if and .IsSection .Pages }}{{ partial "contents.html" (dict "section" . "current" $current) }}{{ end -}}
+  </li>
+  {{- end }}
+</ul>

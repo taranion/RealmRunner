@@ -1,0 +1,28 @@
+# Which release files the download page offers, in this order.
+# "match" is a regular expression for the file name. A row without a matching
+# file in the release is left out, and files without a row are not shown.
+# The hint for each system is in i18n/, as hint_<id>. "systemText" names a text
+# in i18n/ that is shown in place of "system".
+
+systems:
+  - id: linux
+    name: Linux
+  - id: windows
+    name: Windows
+  - id: macos
+    name: macOS
+
+desktop:
+  - { os: linux,   system: Linux x64,            type: DEB, match: '^realmrunner_\d.*\.deb$|^stefan-prelle-realmrunner_\d.*\.deb$', install: sudo apt install ./%s }
+  - { os: linux,   system: Linux x64,            type: RPM, match: '^realmrunner-\d.*\.rpm$', install: sudo dnf install ./%s }
+  - { os: windows, system: Windows x64,          type: MSI, match: '^RealmRunner-\d.*\.msi$' }
+  - { os: macos,   system: 'macOS, Apple Silicon', type: DMG, match: '^RealmRunner-\d.*\.dmg$' }
+
+terminal:
+  - { system: Linux x64,              type: TAR.GZ, match: '^realmrunner-cli-\d.*-linux-x64\.tar\.gz$' }
+  - { system: Linux x64,              type: DEB,    match: '^realmrunner-cli[_-]\d.*\.deb$' }
+  - { system: Linux x64,              type: RPM,    match: '^realmrunner-cli-\d.*\.rpm$' }
+  - { system: Windows x64,            type: ZIP,    match: '^realmrunner-cli-\d.*-windows-x64\.zip$' }
+  - { system: Windows x64,            type: MSI,    match: '^RealmRunnerCLI-\d.*\.msi$' }
+  - { system: 'macOS, Apple Silicon', type: TAR.GZ, match: '^realmrunner-cli-\d.*-macos-arm64\.tar\.gz$' }
+  - { system: Java, systemText: any_java, type: JAR,    match: '^realmrunner-cli-\d[\d.]*\.jar$' }
