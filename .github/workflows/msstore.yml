@@ -1,0 +1,67 @@
+name: Package RealmRunner JFX (Microsoft Store MSIX)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  CENTRAL_SNAPSHOTS_TOKEN: ${{ secrets.CENTRAL_SNAPSHOTS_TOKEN }}
+  OSSRH_USER_TOKEN: ${{ secrets.OSSRH_USER_TOKEN }}
+  OSSRH_PWD_TOKEN: ${{ secrets.OSSRH_PWD_TOKEN }}
+  DEPLOYMENT_ID: 2d8d891a-2263-4ed3-8036-a511d43d6e4f
+
+permissions:
+  contents: read
+
+jobs:
+  msstore-msix:
+    name: Build Windows MSIX for Microsoft Store
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+
+      - name: Set up Temurin JDK 27
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '27'
+          cache: 'maven'
+
+      - name: Determine app version
+        id: version
+        shell: bash
+        run: |
+          RAW=$(mvn -B -s settings.xml -f RealmRunner_JFX/pom.xml help:evaluate -Dexpression=project.version -q -DforceStdout)
+          APP_VERSION="${RAW%%-*}"
+          echo "raw=$RAW" >> "$GITHUB_OUTPUT"
+          echo "app=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RealmRunner_JFX and reactor dependencies
+        run: mvn -B -s settings.xml package -DskipTests -Dgpg.skip -pl RealmRunner_JFX -am
+
+      # Uses the same Conveyor root key secrets as conveyor.yml (required by Conveyor to
+      # derive the self-signed Store upload certificate matching app.windows.store.publisher).
+      # Microsoft Store re-signs the MSIX after certification.
+      - name: Build Microsoft Store MSIX (Hydraulic Conveyor)
+        uses: hydraulic-software/conveyor/actions/build@v22.4
+        env:
+          CONVEYOR_PASSPHRASE: ${{ secrets.CONVEYOR_PASSPHRASE }}
+        with:
+          command: make windows-msix --output-dir=RealmRunner_JFX/output-msstore
+          signing_key: ${{ secrets.CONVEYOR_SIGNING_KEY }}
+          agree_to_license: 1
+          extra_flags: -f RealmRunner_JFX/conveyor-msstore.conf -Kapp.version=${{ steps.version.outputs.app }} --passphrase=env:CONVEYOR_PASSPHRASE --parallelism=2
+
+      - name: Inspect MSIX AppxManifest.xml
+        shell: bash
+        run: |
+          MSIX=$(ls RealmRunner_JFX/output-msstore/*.msix | head -n 1)
+          echo "Inspecting: $MSIX"
+          unzip -p "$MSIX" AppxManifest.xml | head -n 40
+
+      - name: Upload Microsoft Store MSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: realmrunner-msstore-msix-${{ steps.version.outputs.app }}
+          path: RealmRunner_JFX/output-msstore/*.msix
