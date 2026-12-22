@@ -45,6 +45,7 @@ public class GamepadShell implements AppShell {
 	private Runnable onQuickMenuRequested;
 
 	private OverlayHost overlayHost;
+	private VBox settingsDrawer;
 	private Button btnQuickMenu;
 	private boolean sessionActive;
 	private boolean settingsOpen;
@@ -157,9 +158,11 @@ public class GamepadShell implements AppShell {
 			overlayHost.closeTopOverlay();
 			return;
 		}
-		VBox drawer = buildSettingsDrawer();
+		if (settingsDrawer == null) {
+			settingsDrawer = buildSettingsDrawer();
+		}
 		settingsOpen = true;
-		overlayHost.showOverlay(drawer, () -> settingsOpen = false);
+		overlayHost.showOverlay(settingsDrawer, () -> settingsOpen = false);
 	}
 
 	private VBox buildSettingsDrawer() {

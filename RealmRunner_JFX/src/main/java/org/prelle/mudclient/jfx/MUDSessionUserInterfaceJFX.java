@@ -88,6 +88,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
@@ -300,12 +301,28 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	public void setGamepadMode(boolean enabled) {
 		this.gamepadMode = enabled;
 		if (bxLeft != null) {
-			bxLeft.setVisible(!enabled);
-			bxLeft.setManaged(!enabled);
+			// On 1280x800: 280px left + 280px right leaves ~664px (~80 columns) for the terminal.
+			bxLeft.setVisible(true);
+			bxLeft.setManaged(true);
+			double leftWidth = enabled ? 280 : 352;
+			bxLeft.setMinWidth(leftWidth);
+			bxLeft.setPrefWidth(leftWidth);
+			if (mapCard != null) {
+				// TileMapView scales by min(width, height); keep the card tall enough to fill its width.
+				mapCard.setMinHeight(enabled ? 320 : 352);
+				mapCard.setPrefHeight(enabled ? 320 : Region.USE_COMPUTED_SIZE);
+			}
 		}
 		if (bxRight != null) {
-			bxRight.setVisible(!enabled);
-			bxRight.setManaged(!enabled);
+			bxRight.setVisible(true);
+			bxRight.setManaged(true);
+			double rightWidth = enabled ? 270 : 352;
+			bxRight.setMinWidth(rightWidth);
+			bxRight.setPrefWidth(rightWidth);
+			if (activeEffectsView != null) {
+				activeEffectsView.setMinHeight(enabled ? 180 : 352);
+				activeEffectsView.setPrefHeight(enabled ? 180 : Region.USE_COMPUTED_SIZE);
+			}
 		}
 		if (tabDebug != null) {
 			if (enabled) {
@@ -419,6 +436,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 	}
 
 	//-------------------------------------------------------------------
+	private StackPane mapCard;
 	private VBox bxLeft;
 	private VBox bxRight;
 	private boolean gamepadMode;
@@ -430,7 +448,7 @@ public class MUDSessionUserInterfaceJFX extends VBox implements MUDSessionUserIn
 		// Side panels are cards on the themed ground, like the start screen
 		// TabPaneSkin clips the TabPane to its own bounds, which would cut
 		// off a card's drop shadow. So TabPanes sit inside a card container.
-		StackPane mapCard = new StackPane(mapTabs);
+		mapCard = new StackPane(mapTabs);
 		StackPane rightCard = new StackPane(rightTabs);
 		mapCard.getStyleClass().addAll("rr-card", "panel-card");
 		roomEntitiesView.getStyleClass().addAll("rr-card", "panel-card");

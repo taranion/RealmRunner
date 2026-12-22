@@ -211,7 +211,6 @@
 				<version>${jpackage.plugin.version}</version>
 				<configuration>
 					<name>RealmRunner</name>
-					<aboutUrl>https://graphicmud.com/</aboutUrl>
 					<appVersion>${jpackage.appVersion}</appVersion>
 					<copyright>Copyright Stefan Prelle</copyright>
 					<description>MUD client written in Java and JavaFX</description>
@@ -230,6 +229,7 @@
 						<id>linuxDEB</id>
 						<configuration>
 							<type>DEB</type>
+							<aboutUrl>https://graphicmud.com/</aboutUrl>
 							<icon>src/jpackage/linux/realmrunner.png</icon>
 							<linuxAppCategory>Network</linuxAppCategory>
 							<linuxMenuGroup>GraphicMUD</linuxMenuGroup>
@@ -241,6 +241,7 @@
 						<id>linuxRPM</id>
 						<configuration>
 							<type>RPM</type>
+							<aboutUrl>https://graphicmud.com/</aboutUrl>
 							<icon>src/jpackage/linux/realmrunner.png</icon>
 							<linuxAppCategory>Network</linuxAppCategory>
 							<linuxMenuGroup>GraphicMUD</linuxMenuGroup>
@@ -259,6 +260,7 @@
 						<id>winMSI</id>
 						<configuration>
 							<type>MSI</type>
+							<aboutUrl>https://graphicmud.com/</aboutUrl>
 							<icon>realmrunner-rr.ico</icon>
 							<winConsole>false</winConsole>
 							<winDirChooser>true</winDirChooser>
@@ -273,6 +275,7 @@
 						<id>macDMG</id>
 						<configuration>
 							<type>DMG</type>
+							<aboutUrl>https://graphicmud.com/</aboutUrl>
 							<icon>src/jpackage/osx/RealmRunner.icns</icon>
 							<macPackageIdentifier>org.prelle.realmrunner</macPackageIdentifier>
 							<macPackageName>RealmRunner</macPackageName>

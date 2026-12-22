@@ -72,16 +72,33 @@ public class InputActionDispatcher {
 	 * throttling to movement commands.
 	 */
 	public Optional<InputAction> mapEvent(KeyEvent event) {
+		return mapEvent(event, false);
+	}
+
+	/**
+	 * Resolves a {@link KeyEvent} to an {@link InputAction}.
+	 *
+	 * @param typingInTextInput {@code true} when a text input control has focus, so plain
+	 *                          {@code W/A/S/D} keys remain available for typing
+	 */
+	public Optional<InputAction> mapEvent(KeyEvent event, boolean typingInTextInput) {
 		if (event == null) {
 			return Optional.empty();
 		}
-		return mapKey(event.getCode(), event.isControlDown(), event.isAltDown(), event.isShiftDown());
+		return mapKey(event.getCode(), event.isControlDown(), event.isAltDown(), event.isShiftDown(), typingInTextInput);
 	}
 
 	/**
 	 * Resolves a raw key code + modifiers to an {@link InputAction}.
 	 */
 	public Optional<InputAction> mapKey(KeyCode code, boolean ctrl, boolean alt, boolean shift) {
+		return mapKey(code, ctrl, alt, shift, false);
+	}
+
+	/**
+	 * Resolves a raw key code + modifiers to an {@link InputAction}.
+	 */
+	public Optional<InputAction> mapKey(KeyCode code, boolean ctrl, boolean alt, boolean shift, boolean typingInTextInput) {
 		if (code == null || alt) {
 			return Optional.empty();
 		}
@@ -96,6 +113,19 @@ public class InputActionDispatcher {
 		}
 
 		InputAction action = keyBindings.get(code);
+		if (action == null && !ctrl) {
+			action = switch (code) {
+				case UP -> InputAction.MOVE_N;
+				case DOWN -> InputAction.MOVE_S;
+				case LEFT -> InputAction.MOVE_W;
+				case RIGHT -> InputAction.MOVE_E;
+				case W -> typingInTextInput ? null : InputAction.MOVE_N;
+				case S -> typingInTextInput ? null : InputAction.MOVE_S;
+				case A -> typingInTextInput ? null : InputAction.MOVE_W;
+				case D -> typingInTextInput ? null : InputAction.MOVE_E;
+				default -> null;
+			};
+		}
 		if (action == null) {
 			return Optional.empty();
 		}
@@ -148,10 +178,10 @@ public class InputActionDispatcher {
 			return null;
 		}
 		return switch (action) {
-			case MOVE_N -> new byte[] { 0x1B, '[', 'A' }; // Up
-			case MOVE_S -> new byte[] { 0x1B, '[', 'B' }; // Down
-			case MOVE_E -> new byte[] { 0x1B, '[', 'C' }; // Right
-			case MOVE_W -> new byte[] { 0x1B, '[', 'D' }; // Left
+			case CURSOR_UP, MOVE_N -> new byte[] { 0x1B, '[', 'A' };    // Up
+			case CURSOR_DOWN, MOVE_S -> new byte[] { 0x1B, '[', 'B' };  // Down
+			case CURSOR_RIGHT, MOVE_E -> new byte[] { 0x1B, '[', 'C' }; // Right
+			case CURSOR_LEFT, MOVE_W -> new byte[] { 0x1B, '[', 'D' };  // Left
 			default -> null;
 		};
 	}

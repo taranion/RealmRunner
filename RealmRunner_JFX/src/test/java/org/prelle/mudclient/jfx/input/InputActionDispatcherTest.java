@@ -73,4 +73,20 @@ class InputActionDispatcherTest {
 		org.junit.jupiter.api.Assertions.assertNull(
 				InputActionDispatcher.toCursorEscapeSequence(InputAction.MOVE_NW));
 	}
+
+	@Test
+	void mapsArrowKeysAndWasdRespectingTextInputFocus() {
+		InputActionDispatcher dispatcher = new InputActionDispatcher(0L, () -> 1000L);
+		// Arrow keys always map to movement in a session
+		assertEquals(InputAction.MOVE_N, dispatcher.mapKey(KeyCode.UP, false, false, false, true).orElseThrow());
+		assertEquals(InputAction.MOVE_S, dispatcher.mapKey(KeyCode.DOWN, false, false, false, true).orElseThrow());
+		assertEquals(InputAction.MOVE_W, dispatcher.mapKey(KeyCode.LEFT, false, false, false, true).orElseThrow());
+		assertEquals(InputAction.MOVE_E, dispatcher.mapKey(KeyCode.RIGHT, false, false, false, true).orElseThrow());
+
+		// WASD maps to movement only when NOT typing in a text field
+		assertEquals(InputAction.MOVE_N, dispatcher.mapKey(KeyCode.W, false, false, false, false).orElseThrow());
+		assertEquals(InputAction.MOVE_S, dispatcher.mapKey(KeyCode.S, false, false, false, false).orElseThrow());
+		assertTrue(dispatcher.mapKey(KeyCode.S, false, false, false, true).isEmpty());
+		assertTrue(dispatcher.mapKey(KeyCode.W, false, false, false, true).isEmpty());
+	}
 }

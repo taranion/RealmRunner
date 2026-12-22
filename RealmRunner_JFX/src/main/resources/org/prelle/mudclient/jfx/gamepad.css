@@ -11,27 +11,27 @@
     -fx-background-color: -color-bg-subtle;
     -fx-border-color: transparent transparent -color-border-muted transparent;
     -fx-border-width: 0 0 1px 0;
-    -fx-min-height: 48px;
+    -fx-min-height: 36px;
 }
 
 .gamepad-topbar-title {
-    -fx-font-size: 18px;
+    -fx-font-size: 15px;
     -fx-font-weight: bold;
     -fx-text-fill: -color-fg-default;
 }
 
 .gamepad-hud-button {
-    -fx-min-height: 44px;
-    -fx-min-width: 44px;
-    -fx-padding: 8px 16px;
-    -fx-font-size: 14px;
+    -fx-min-height: 30px;
+    -fx-min-width: 36px;
+    -fx-padding: 3px 11px;
+    -fx-font-size: 13px;
     -fx-font-weight: bold;
     -fx-background-color: -color-bg-default;
     -fx-text-fill: -color-fg-default;
     -fx-border-color: -color-border-default;
     -fx-border-width: 1px;
-    -fx-border-radius: 8px;
-    -fx-background-radius: 8px;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
 }
 
 .gamepad-hud-button:focused,
@@ -101,8 +101,8 @@
     -fx-background-color: -color-bg-subtle;
     -fx-border-color: -color-border-muted transparent transparent transparent;
     -fx-border-width: 1px 0 0 0;
-    -fx-min-height: 44px;
-    -fx-padding: 6px 12px;
+    -fx-min-height: 28px;
+    -fx-padding: 2px 10px;
 }
 
 .gamepad-glyph {
@@ -141,4 +141,23 @@
     -fx-border-color: -color-accent-emphasis;
     -fx-border-width: 2px;
     -fx-background-color: -color-accent-subtle;
+}
+
+.gamepad-quick-pill {
+    -fx-font-size: 12px;
+    -fx-padding: 2px 8px;
+    -fx-background-color: -color-bg-default;
+    -fx-text-fill: -color-fg-muted;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-width: 1px;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+}
+
+.gamepad-quick-pill-selected {
+    -fx-font-weight: bold;
+    -fx-background-color: -color-accent-subtle;
+    -fx-text-fill: -color-accent-fg;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-width: 1.5px;
 }

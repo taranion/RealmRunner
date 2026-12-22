@@ -36,6 +36,7 @@ import org.prelle.realmrunner.mssp.MSSPScanner;
 import org.prelle.mudclient.jfx.gamepad.GamepadActionBar;
 import org.prelle.mudclient.jfx.gamepad.QuickRadialMenu;
 import org.prelle.mudclient.jfx.input.InputActionDispatcher;
+import org.prelle.mudclient.jfx.input.LinuxJsGamepadReader;
 import org.prelle.mudclient.jfx.shell.AppProfile;
 import org.prelle.mudclient.jfx.shell.AppShell;
 import org.prelle.mudclient.jfx.shell.DesktopShell;
@@ -121,6 +122,7 @@ public class MUDClientMain extends Application {
 	private AppShell appShell;
 	private GamepadActionBar gamepadActionBar;
 	private InputActionDispatcher inputDispatcher;
+	private LinuxJsGamepadReader gamepadReader;
 	private final Map<MUDSession, Config> sessionConfigs = new LinkedHashMap<>();
 
 	//-------------------------------------------------------------------
@@ -175,6 +177,9 @@ public class MUDClientMain extends Application {
 	//-------------------------------------------------------------------
 	@Override
 	public void stop() {
+		if (gamepadReader != null) {
+			gamepadReader.close();
+		}
 		if (platformIntegration != null) {
 			platformIntegration.shutdown();
 		}
@@ -271,6 +276,12 @@ public class MUDClientMain extends Application {
 
 			BorderPane gamepadContent = new BorderPane(tabs);
 			gamepadActionBar = new GamepadActionBar();
+			gamepadActionBar.setOnQuickAction(cmd -> {
+				MUDSessionUserInterfaceJFX ui = getActiveSessionUI();
+				if (ui != null) {
+					ui.sendCommand(cmd);
+				}
+			});
 			gamepadContent.setBottom(gamepadActionBar);
 			centerNode = gamepadContent;
 
@@ -291,6 +302,10 @@ public class MUDClientMain extends Application {
 		themeSwitcher.refresh();
 
 		scene.addEventFilter(KeyEvent.KEY_PRESSED, this::handleSceneKeyPressed);
+		if (activeUiMode == UIMode.GAMEPAD) {
+			gamepadReader = new LinuxJsGamepadReader(action -> Platform.runLater(() -> dispatchAction(action)));
+			gamepadReader.start();
+		}
 		stage.show();
 
 		if (appProfile.skipWelcomeScreen() && appProfile.hasDirectTarget()) {
@@ -310,61 +325,121 @@ public class MUDClientMain extends Application {
 		if (inputDispatcher == null) {
 			return;
 		}
-		inputDispatcher.mapEvent(event).ifPresent(action -> {
-			OverlayHost host = (appShell != null) ? appShell.getOverlayHost() : null;
-			if (action == InputAction.CANCEL) {
-				if (host != null && host.closeTopOverlay()) {
-					event.consume();
-				}
-				return;
-			}
-			if (action == InputAction.OPEN_SETTINGS && appShell instanceof GamepadShell gs) {
-				gs.toggleSettingsDrawer();
+		OverlayHost host = (appShell != null) ? appShell.getOverlayHost() : null;
+		boolean overlayOpen = host != null && host.hasOverlay();
+		if (overlayOpen && event.getCode() != javafx.scene.input.KeyCode.ESCAPE
+				&& event.getCode() != javafx.scene.input.KeyCode.F10) {
+			return;
+		}
+		boolean typingInText = tabs != null
+				&& tabs.getScene() != null
+				&& tabs.getScene().getFocusOwner() instanceof javafx.scene.control.TextInputControl;
+		boolean isArrowKey = !event.isControlDown() && !event.isAltDown()
+				&& (event.getCode() == javafx.scene.input.KeyCode.UP
+						|| event.getCode() == javafx.scene.input.KeyCode.DOWN
+						|| event.getCode() == javafx.scene.input.KeyCode.LEFT
+						|| event.getCode() == javafx.scene.input.KeyCode.RIGHT);
+		// When no session is active (start screen), keep Arrow keys for normal UI focus navigation
+		if (getActiveSessionUI() == null && isArrowKey) {
+			return;
+		}
+		inputDispatcher.mapEvent(event, typingInText).ifPresent(action -> {
+			if (dispatchAction(action)) {
 				event.consume();
-				return;
-			}
-			if (action == InputAction.OPEN_QUICK_MENU && activeUiMode == UIMode.GAMEPAD && getActiveSessionUI() != null) {
-				openQuickMenu();
-				event.consume();
-				return;
-			}
-			if (action == InputAction.TAB_NEXT || action == InputAction.TAB_PREV) {
-				int count = tabs.getTabs().size();
-				if (count > 1) {
-					int cur = tabs.getSelectionModel().getSelectedIndex();
-					int next = (action == InputAction.TAB_NEXT) ? (cur + 1) % count : (cur - 1 + count) % count;
-					tabs.getSelectionModel().select(next);
-					event.consume();
-				}
-				return;
-			}
-			MUDSessionUserInterfaceJFX activeUi = getActiveSessionUI();
-			if (activeUi == null) {
-				return;
-			}
-			if (action == InputAction.TOGGLE_MAP) {
-				activeUi.toggleLeftPanel();
-				event.consume();
-			} else if (action == InputAction.FOCUS_NEXT_PANEL) {
-				activeUi.selectNextSessionTab();
-				event.consume();
-			} else if (action == InputAction.FOCUS_PREV_PANEL) {
-				activeUi.selectPreviousSessionTab();
-				event.consume();
-			} else if (action.isMovementOrCommand()) {
-				MUDSession activeSession = getActiveSession();
-				Config worldCfg = (activeSession != null) ? sessionConfigs.get(activeSession) : null;
-				if (isEffectiveCharacterMode(activeSession, worldCfg) && activeUi.sendCursorKey(action)) {
-					event.consume();
-					return;
-				}
-				String cmd = InputActionDispatcher.resolveCommand(action, worldCfg, mainConfig);
-				if (cmd != null && !cmd.isBlank()) {
-					activeUi.sendCommand(cmd);
-					event.consume();
-				}
 			}
 		});
+		// Also consume throttled arrow repeats so focused TabPanes never switch tabs
+		if (isArrowKey && getActiveSessionUI() != null) {
+			event.consume();
+		}
+	}
+
+	//-------------------------------------------------------------------
+	private boolean dispatchAction(InputAction action) {
+		if (action == null) {
+			return false;
+		}
+		OverlayHost host = (appShell != null) ? appShell.getOverlayHost() : null;
+		if (action == InputAction.CANCEL) {
+			return host != null && host.closeTopOverlay();
+		}
+		if (action == InputAction.OPEN_SETTINGS && appShell instanceof GamepadShell gs) {
+			gs.toggleSettingsDrawer();
+			return true;
+		}
+		if (action == InputAction.OPEN_QUICK_MENU && activeUiMode == UIMode.GAMEPAD && getActiveSessionUI() != null) {
+			openQuickMenu();
+			return true;
+		}
+		if (action == InputAction.TAB_NEXT || action == InputAction.TAB_PREV) {
+			int count = tabs.getTabs().size();
+			if (count > 1) {
+				int cur = tabs.getSelectionModel().getSelectedIndex();
+				int next = (action == InputAction.TAB_NEXT) ? (cur + 1) % count : (cur - 1 + count) % count;
+				tabs.getSelectionModel().select(next);
+				return true;
+			}
+			return false;
+		}
+		if (action == InputAction.QUICK_PREV) {
+			if (gamepadActionBar != null) {
+				gamepadActionBar.selectPreviousQuickAction();
+				return true;
+			}
+			return false;
+		}
+		if (action == InputAction.QUICK_NEXT) {
+			if (gamepadActionBar != null) {
+				gamepadActionBar.selectNextQuickAction();
+				return true;
+			}
+			return false;
+		}
+		if (action == InputAction.CONFIRM) {
+			if (tabs != null && tabs.getScene() != null
+					&& tabs.getScene().getFocusOwner() instanceof javafx.scene.control.ButtonBase btn) {
+				btn.fire();
+				return true;
+			}
+			MUDSessionUserInterfaceJFX ui = getActiveSessionUI();
+			if (ui != null && gamepadActionBar != null) {
+				return gamepadActionBar.triggerSelectedQuickAction();
+			}
+			return false;
+		}
+		MUDSessionUserInterfaceJFX activeUi = getActiveSessionUI();
+		if (activeUi == null) {
+			return false;
+		}
+		if (action == InputAction.CURSOR_UP
+				|| action == InputAction.CURSOR_DOWN
+				|| action == InputAction.CURSOR_LEFT
+				|| action == InputAction.CURSOR_RIGHT) {
+			return activeUi.sendCursorKey(action);
+		}
+		if (action == InputAction.OPEN_KEYBOARD) {
+			activeUi.focusInput();
+			return true;
+		}
+		if (action == InputAction.TOGGLE_MAP) {
+			activeUi.toggleLeftPanel();
+			return true;
+		} else if (action == InputAction.FOCUS_NEXT_PANEL) {
+			activeUi.selectNextSessionTab();
+			return true;
+		} else if (action == InputAction.FOCUS_PREV_PANEL) {
+			activeUi.selectPreviousSessionTab();
+			return true;
+		} else if (action.isMovementOrCommand()) {
+			MUDSession activeSession = getActiveSession();
+			Config worldCfg = (activeSession != null) ? sessionConfigs.get(activeSession) : null;
+			String cmd = InputActionDispatcher.resolveCommand(action, worldCfg, mainConfig);
+			if (cmd != null && !cmd.isBlank()) {
+				activeUi.sendCommand(cmd);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	//-------------------------------------------------------------------

@@ -19,6 +19,16 @@ public enum InputAction {
 	MOVE_OUT("out"),
 	LOOK("look"),
 
+	// Raw VT100/ANSI cursor keys (left analog stick)
+	CURSOR_UP(null),
+	CURSOR_DOWN(null),
+	CURSOR_LEFT(null),
+	CURSOR_RIGHT(null),
+
+	// Quick-action bar selection (right analog stick)
+	QUICK_PREV(null),
+	QUICK_NEXT(null),
+
 	// UI / Navigation
 	FOCUS_PREV_PANEL(null),
 	FOCUS_NEXT_PANEL(null),
