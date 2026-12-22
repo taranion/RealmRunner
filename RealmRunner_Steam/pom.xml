@@ -1,0 +1,25 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.prelle</groupId>
+        <artifactId>realmrunner</artifactId>
+        <version>0.0.1</version>
+    </parent>
+
+    <artifactId>realmrunner-steam</artifactId>
+    <name>RealmRunner-Steam</name>
+    <description>Optional Steamworks4j integration for Steam builds of RealmRunner</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.prelle</groupId>
+            <artifactId>mudclient-base</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.code-disaster.steamworks4j</groupId>
+            <artifactId>steamworks4j</artifactId>
+            <version>1.10.0</version>
+        </dependency>
+    </dependencies>
+</project>
