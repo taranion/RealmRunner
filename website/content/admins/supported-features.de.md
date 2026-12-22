@@ -48,3 +48,5 @@ Das zeigt die Desktop-Version an:
 | mudstd.resources | Balken, deren Namen und Farben du bestimmst. |
 | mudstd.room.entities | Wer und was im Raum ist. |
 | mudstd.tilemap | Eine [Kachelkarte]({{< relref "tile-maps" >}}) in eigenem Reiter. |
+
+{{< screenshot src="steam-arcana" crop="18 467 344 280" alt="Eine Liste mit Hund, Napf, Eimer und Brunnen, jeweils mit Bild und Knöpfen wie Examine." caption="Das sieht der Spieler von mudstd.room.entities." >}}

@@ -17,6 +17,11 @@
     {{ (resources.Get "img/sigil-dots.svg").Content | safeHTML }}
   </div>
 </div>
+{{- with .Params.screenshot }}
+<div class="sheet torn">
+  <div class="inner">{{ partial "screenshot.html" . }}</div>
+</div>
+{{- end }}
 <div class="sheet torn">
   <section class="listing">
     <header>

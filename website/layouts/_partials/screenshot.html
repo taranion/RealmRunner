@@ -1,0 +1,31 @@
+{{- /*
+  A picture from assets/img/screens/. Parameters:
+  src      file name without .png
+  alt      what can be seen, for people who cannot see it
+  caption  text below, optional
+  crop     "x y width height", optional. Measured in a window 1500 pixels wide,
+           so the numbers also fit a picture taken at double size.
+  small    another crop, shown on phones in place of the whole, optional
+*/ -}}
+{{- $file := printf "img/screens/%s.png" .src -}}
+{{- $image := resources.Get $file -}}
+{{- if not $image }}{{ errorf "Screenshot not found: assets/%s" $file }}{{ else -}}
+{{- $shown := $image -}}
+{{- with .crop }}{{ $shown = partial "crop.html" (dict "image" $image "crop" .) }}{{ end -}}
+{{- $scale := cond (ne (or .crop .small) nil) (div (float $image.Width) 1500) 1.0 -}}
+{{- $width := int (math.Round (div $shown.Width $scale)) -}}
+{{- $height := int (math.Round (div $shown.Height $scale)) -}}
+<figure class="screenshot">
+  {{ if gt $width 700 }}<a href="{{ $shown.RelPermalink }}">{{ end -}}
+  <picture>
+    {{- with .small }}{{ with partial "crop.html" (dict "image" $image "crop" .) }}
+    <source media="(max-width: 700px)" srcset="{{ .RelPermalink }}" width="{{ int (math.Round (div .Width $scale)) }}" height="{{ int (math.Round (div .Height $scale)) }}">
+    {{- end }}{{ end }}
+    <img src="{{ $shown.RelPermalink }}" width="{{ $width }}" height="{{ $height }}" alt="{{ .alt }}" loading="lazy">
+  </picture>
+  {{- if gt $width 700 }}</a>{{ end }}
+  {{- with .caption }}
+  <figcaption>{{ . }}</figcaption>
+  {{- end }}
+</figure>
+{{- end -}}

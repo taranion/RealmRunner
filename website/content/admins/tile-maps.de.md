@@ -6,6 +6,8 @@ weight: 30
 
 Kachelkarten nutzen das GMCP-Paket `mudstd.tilemap`. Die Desktop-Version zeigt sie in einem Reiter namens **Tilemap**. An der Spezifikation wird noch gearbeitet, den aktuellen Stand findest du auf [mudstandards.org](https://mudstandards.org/gmcp/mudstandards_tilemap) (englisch).
 
+{{< screenshot src="steam-arcana" crop="18 101 344 344" alt="Eine Kachelkarte mit einem Haus, einem Hof mit Brunnen und einem Feld." caption="Eine Kachelkarte aus dem MUD Steam Arcana." >}}
+
 ## 1. Auf den Client warten
 
 Realm Runner meldet das Paket an und fragt danach die Karte ab:

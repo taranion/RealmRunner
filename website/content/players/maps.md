@@ -12,6 +12,8 @@ Rooms you have not entered yet appear as soon as an exit leads there. Realm Runn
 
 ## Moving around
 
+{{< screenshot src="graph-map" crop="18 101 344 344" alt="A map made of squares joined by lines. The current room has a yellow frame, and buttons lie in the upper right corner." caption="The yellow frame marks the room you are in." >}}
+
 Drag the map to move it, and turn the mouse wheel to zoom. Point at a room to see its name and terrain.
 
 | Button | What it does |

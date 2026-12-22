@@ -12,6 +12,8 @@ Räume, die du noch nicht betreten hast, erscheinen, sobald ein Ausgang dorthin 
 
 ## Auf der Karte bewegen
 
+{{< screenshot src="graph-map" crop="18 101 344 344" alt="Eine Karte aus Quadraten, die durch Linien verbunden sind. Der aktuelle Raum ist gelb umrandet, oben rechts liegen Knöpfe." caption="Der gelbe Rahmen zeigt den Raum, in dem du bist." >}}
+
 Zieh die Karte mit der Maus, um sie zu verschieben, und zoome mit dem Mausrad. Zeigst du auf einen Raum, siehst du seinen Namen und das Gelände.
 
 | Knopf | Was er macht |

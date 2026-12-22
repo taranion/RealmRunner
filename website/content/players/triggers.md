@@ -30,6 +30,8 @@ The pattern is a regular expression, as used in Java. The parts in parentheses a
 
 Paste a piece of game output into **Test with sample game output**. The editor shows at once whether the pattern matches, what each group caught and which command would be sent.
 
+{{< screenshot src="trigger-editor" alt="The trigger editor with fields for name, pattern and command. Below them a sample text and the note that the pattern matches." caption="A pattern can also be plain text. This one attacks every mouse that comes in." >}}
+
 ## For one character or for all
 
 Triggers belong either to the **World** or to one **Account**. World triggers apply to every character you play there. Account triggers run first.

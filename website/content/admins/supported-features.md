@@ -48,3 +48,5 @@ This is what the desktop version shows:
 | mudstd.resources | Bars with names and colors that you define. |
 | mudstd.room.entities | Who and what is in the room. |
 | mudstd.tilemap | A [tile map]({{< relref "tile-maps" >}}) in a tab of its own. |
+
+{{< screenshot src="steam-arcana" crop="18 467 344 280" alt="A list with a dog, a bowl, a bucket and a well, each with a picture and buttons such as Examine." caption="What the player sees of mudstd.room.entities." >}}

@@ -1,6 +1,11 @@
 ---
 title: Realm Runner
 lead: "Ein Client für MUDs: Online-Rollenspiele, die ganz aus Text bestehen."
+screenshot:
+  src: steam-arcana
+  small: 18 101 344 646
+  alt: Das Fenster von Realm Runner. Links eine Kachelkarte mit Haus und Hof, darunter die Dinge in der Nähe mit Knöpfen zum Ansehen. In der Mitte der Text des Spiels, rechts eine Liste mit Quests.
+  caption: Realm Runner im MUD Steam Arcana.
 features:
   title: Ein Raum, vier Handgriffe
   text: Das schickt ein MUD, und das macht Realm Runner daraus.

@@ -31,6 +31,19 @@ topic is a new folder with an `_index.md`, such as `content/admins/standards/`.
 
 Link to other articles with `[text]({{< relref "maps" >}})`. The build fails if the target is missing.
 
+## Screenshots
+
+Put the PNG into `assets/img/screens/` and write in the article:
+
+```
+{{< screenshot src="steam-arcana" crop="18 101 344 344" alt="What can be seen" caption="Text below" >}}
+```
+
+`crop` is optional and means x, y, width and height in a window 1500 pixels wide.
+A picture taken at double size works with the same numbers. To replace a
+picture, overwrite the file. `trigger-editor.png` is already cut by hand, because
+the whole window shows a server and an account name.
+
 ## Languages
 
 English is the main language, German lies under `/de/`. A translation is a file

@@ -6,6 +6,8 @@ weight: 30
 
 Tile maps use the GMCP package `mudstd.tilemap`. The desktop version shows them in a tab named **Tilemap**. The specification is still being worked on, and [mudstandards.org](https://mudstandards.org/gmcp/mudstandards_tilemap) has the current state.
 
+{{< screenshot src="steam-arcana" crop="18 101 344 344" alt="A tile map with a cottage, a yard with a well and a field." caption="A tile map from the MUD Steam Arcana." >}}
+
 ## 1. Wait for the client
 
 Realm Runner announces the package and then asks for the map:

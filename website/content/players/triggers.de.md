@@ -30,6 +30,8 @@ Das Muster ist ein regulärer Ausdruck, wie ihn Java verwendet. Die Teile in Kla
 
 Füge ein Stück Spieltext unter **Test with sample game output** ein. Der Editor zeigt sofort, ob das Muster passt, was jede Gruppe gefunden hat und welcher Befehl abgeschickt würde.
 
+{{< screenshot src="trigger-editor" alt="Der Trigger-Editor mit Feldern für Name, Muster und Befehl. Darunter ein Beispieltext und der Hinweis, dass das Muster passt." caption="Ein Muster kann auch einfacher Text sein. Dieses greift jede Maus an, die hereinkommt." >}}
+
 ## Für eine Figur oder für alle
 
 Ein Trigger gehört entweder zur Welt (**World**) oder zu einem Zugang (**Account**). Trigger der Welt gelten für jede Figur, die du dort spielst. Trigger des Zugangs kommen zuerst dran.

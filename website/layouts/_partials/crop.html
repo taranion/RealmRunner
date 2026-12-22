@@ -1,0 +1,9 @@
+{{- /* Cuts "x y width height" out of a picture. Hugo only cuts from corners, so this takes two cuts. */ -}}
+{{- $n := split .crop " " -}}
+{{- $scale := div (float .image.Width) 1500 -}}
+{{- $x := mul (float (index $n 0)) $scale -}}
+{{- $y := mul (float (index $n 1)) $scale -}}
+{{- $w := mul (float (index $n 2)) $scale -}}
+{{- $h := mul (float (index $n 3)) $scale -}}
+{{- $corner := .image.Crop (printf "%.0fx%.0f TopLeft" (add $x $w) (add $y $h)) -}}
+{{- return $corner.Crop (printf "%.0fx%.0f BottomRight" $w $h) -}}
