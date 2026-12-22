@@ -118,6 +118,7 @@ public class MUDClientMain extends Application {
 
 	private AppProfile appProfile = AppProfile.defaultRealmRunner();
 	private PlatformIntegration platformIntegration = NoOpPlatformIntegration.INSTANCE;
+	private javafx.animation.Timeline platformCallbackLoop;
 	private UIMode activeUiMode = UIMode.DESKTOP;
 	private AppShell appShell;
 	private GamepadActionBar gamepadActionBar;
@@ -143,6 +144,13 @@ public class MUDClientMain extends Application {
 		history = new ArrayList<MUDClientMain.HistoryEntry>();
 		sessionTabs = new LinkedHashMap<>();
 		appProfile = AppProfile.load();
+		platformIntegration = PlatformIntegration.loadDefault();
+		if (platformIntegration.initialize()) {
+			logger.log(Level.INFO, "Platform integration active: {0} (deck={1}, bigPicture={2})",
+					platformIntegration.getClass().getSimpleName(),
+					platformIntegration.isSteamDeck(),
+					platformIntegration.isBigPictureMode());
+		}
 		inputDispatcher = new InputActionDispatcher();
 		String symbolOverride = System.getProperty("realmrunner.symbolsDir");
 		Path symbolsPath = (symbolOverride != null && !symbolOverride.isBlank())
@@ -177,6 +185,9 @@ public class MUDClientMain extends Application {
 	//-------------------------------------------------------------------
 	@Override
 	public void stop() {
+		if (platformCallbackLoop != null) {
+			platformCallbackLoop.stop();
+		}
 		if (gamepadReader != null) {
 			gamepadReader.close();
 		}
@@ -302,6 +313,14 @@ public class MUDClientMain extends Application {
 		themeSwitcher.refresh();
 
 		scene.addEventFilter(KeyEvent.KEY_PRESSED, this::handleSceneKeyPressed);
+		if (platformIntegration.isAvailable()) {
+			platformCallbackLoop = new javafx.animation.Timeline(
+					new javafx.animation.KeyFrame(
+							javafx.util.Duration.millis(100),
+							_ -> platformIntegration.runCallbacks()));
+			platformCallbackLoop.setCycleCount(javafx.animation.Animation.INDEFINITE);
+			platformCallbackLoop.play();
+		}
 		if (activeUiMode == UIMode.GAMEPAD) {
 			gamepadReader = new LinuxJsGamepadReader(action -> Platform.runLater(() -> dispatchAction(action)));
 			gamepadReader.start();

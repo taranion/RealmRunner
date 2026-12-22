@@ -286,4 +286,18 @@
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<id>steam</id>
+			<dependencies>
+				<dependency>
+					<groupId>org.prelle</groupId>
+					<artifactId>realmrunner-steam</artifactId>
+					<version>0.0.1</version>
+					<scope>runtime</scope>
+				</dependency>
+			</dependencies>
+		</profile>
+	</profiles>
 </project>

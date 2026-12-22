@@ -412,6 +412,9 @@
     -fx-font-size: 28px;
     -fx-font-weight: bold;
 }
+.hero-title-long {
+    -fx-font-size: 22px;
+}
 .tile-name {
     -fx-text-fill: -color-fg-default;
     -fx-font-size: 15px;

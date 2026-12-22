@@ -16,7 +16,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
 
 /**
  * Shared UI helpers for displaying MSSP metadata (genre, language, TLS port,
@@ -36,7 +35,8 @@ public final class WorldMetadataUI {
 	 * world has no displayable MSSP badges.
 	 */
 	public static Node createBadges(KnownWorld world) {
-		HBox row = new HBox(5);
+		// Wraps instead of cutting off the badges in narrow tiles
+		FlowPane row = new FlowPane(5, 3);
 		row.getStyleClass().add("mssp-meta-row");
 		row.setAlignment(Pos.CENTER_LEFT);
 		populateBadges(row, world);

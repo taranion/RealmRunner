@@ -70,6 +70,8 @@ public class WelcomePane extends ScrollPane {
 	private final static int TILES = 4;
 	private final static double TILE_ICON = 44;
 	private final static double HERO_PICTURE = 168;
+	/** Names longer than this get the smaller hero title */
+	private final static int HERO_TITLE_LONG = 16;
 
 	private final WorldConnectHandler onWorldSelected;
 	private WorldSettingsHandler onSettingsSaved;
@@ -436,6 +438,10 @@ public class WelcomePane extends ScrollPane {
 
 		Label lbName = new Label(w.name());
 		lbName.getStyleClass().add("hero-title");
+		if (w.name().length() > HERO_TITLE_LONG) {
+			lbName.getStyleClass().add("hero-title-long");
+		}
+		showFullTextWhenTruncated(lbName);
 		Label lbAddr = new Label(w.address());
 		lbAddr.getStyleClass().add("tile-meta");
 		Label lbPlayed = new Label(w.lastPlayedText()
@@ -491,6 +497,15 @@ public class WelcomePane extends ScrollPane {
 	}
 
 	//-------------------------------------------------------------------
+	/**
+	 * Offer the full text as tooltip, but only while the label is cut off
+	 */
+	private static void showFullTextWhenTruncated(Label label) {
+		Tooltip tooltip = new Tooltip(label.getText());
+		label.tooltipProperty().bind(label.textTruncatedProperty().map(cut -> cut ? tooltip : null));
+	}
+
+	//-------------------------------------------------------------------
 	private Node createTile(KnownWorld w) {
 		Label lbName = new Label(w.name());
 		lbName.getStyleClass().add("tile-name");
@@ -498,17 +513,26 @@ public class WelcomePane extends ScrollPane {
 		lbAddr.getStyleClass().add("tile-meta");
 		Label lbPlayed = new Label(w.lastPlayedText());
 		lbPlayed.getStyleClass().addAll("tile-meta", "tile-played");
-		VBox text = new VBox(1, lbName, lbAddr, lbPlayed);
+		for (Label lb : List.of(lbName, lbAddr, lbPlayed)) {
+			showFullTextWhenTruncated(lb);
+		}
+
+		// The settings button shares the line with the name only, so the lines
+		// below can use the full width
+		Region spacer = new Region();
+		HBox.setHgrow(spacer, Priority.ALWAYS);
+		Button btnSettings = AllWorldsWindow.createSettingsButton(() -> openSettings(w));
+		btnSettings.setMinWidth(Region.USE_PREF_SIZE);
+		HBox nameRow = new HBox(lbName, spacer, btnSettings);
+		nameRow.setAlignment(Pos.CENTER_LEFT);
+
+		VBox text = new VBox(1, nameRow, lbAddr, lbPlayed);
 		Node badges = WorldMetadataUI.createBadges(w);
 		if (badges != null) text.getChildren().add(badges);
 		text.setMinWidth(0);
 		HBox.setHgrow(text, Priority.ALWAYS);
 
-		Button btnSettings = AllWorldsWindow.createSettingsButton(() -> openSettings(w));
-		VBox settingsCol = new VBox(btnSettings);
-		settingsCol.setAlignment(Pos.TOP_RIGHT);
-
-		HBox tile = new HBox(12, WorldIcons.slot(w.name(), w.mssp(), TILE_ICON), text, settingsCol);
+		HBox tile = new HBox(12, WorldIcons.slot(w.name(), w.mssp(), TILE_ICON), text);
 		tile.setAlignment(Pos.CENTER_LEFT);
 		tile.getStyleClass().addAll("rr-card", "rr-tile");
 		tile.setPrefWidth(270);

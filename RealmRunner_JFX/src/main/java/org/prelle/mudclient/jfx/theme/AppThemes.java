@@ -37,8 +37,9 @@ public final class AppThemes {
 	private final static List<AppTheme> THEMES = new CopyOnWriteArrayList<>(List.of(
 			AppTheme.GLASS_LIGHT, AppTheme.GLASS_DARK,
 			AppTheme.NEU_LIGHT, AppTheme.NEU_DARK,
+			AppTheme.PRINTOUT_LIGHT, AppTheme.PRINTOUT_DARK,
 			AppTheme.PRIMER_LIGHT, AppTheme.PRIMER_DARK));
-	private static volatile AppTheme defaultTheme = AppTheme.GLASS_LIGHT;
+	private static volatile AppTheme defaultTheme = AppTheme.PRINTOUT_LIGHT;
 
 	private final static List<Consumer<AppTheme>> LISTENERS = new CopyOnWriteArrayList<>();
 

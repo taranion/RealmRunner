@@ -26,6 +26,7 @@
 		<module>MUDClient-Base</module>
 		<module>RealmRunner_CLI</module>
         <module>RealmRunner_JFX</module>
+        <module>RealmRunner_Steam</module>
         <module>RealmRunner_WASM</module>
 	</modules>
 

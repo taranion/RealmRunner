@@ -27,6 +27,10 @@ public record AppTheme(String id, String stylesheet, boolean dark) {
 	public final static AppTheme NEU_LIGHT    = bundled("neu-light", false);
 	/** Neumorphism (Soft UI), dark. Rules in neumorph.css */
 	public final static AppTheme NEU_DARK     = bundled("neu-dark", true);
+	/** Continuous form paper like the website, light. Rules in printout.css */
+	public final static AppTheme PRINTOUT_LIGHT = bundled("printout-light", false);
+	/** Continuous form paper like the website, dark. Rules in printout.css */
+	public final static AppTheme PRINTOUT_DARK  = bundled("printout-dark", true);
 
 	//-------------------------------------------------------------------
 	/**
